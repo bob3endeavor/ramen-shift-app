@@ -783,7 +783,9 @@
     color:var(--yuzu); font-weight:700; background:#1b2a22;
   }
 
-  /* ⚙ 設定の数値入力。見た目は既存の .remind-field select に合わせる。 */
+  /* ⚙ 設定の数値入力。見た目は既存の .remind-field select に合わせる。
+     type="text"+inputmode="numeric"（type="number" ではない）：Chrome のホバー時スピナーや
+     e/+/- の入力を避けるため。検証は既存どおり JS 側の Number() と後端の範囲チェックに任せる。 */
   .remind-field input{
     appearance:none; -webkit-appearance:none; border:none; background:transparent;
     width:100%; font-family:'Noto Sans TC', sans-serif; font-size:14px; font-weight:700;

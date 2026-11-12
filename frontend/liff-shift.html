@@ -247,11 +247,11 @@ window.APP_AUTH_MODE = 'liff';
         <div class="remind-fields">
           <label class="remind-field">
             <span class="rf-label">我的時薪（元）</span>
-            <input type="number" id="paySimWageInput" inputmode="numeric" min="0" max="10000" placeholder="例：190">
+            <input type="text" id="paySimWageInput" inputmode="numeric" pattern="[0-9]*" placeholder="例：190">
           </label>
           <label class="remind-field">
             <span class="rf-label">每月收入目標（元）</span>
-            <input type="number" id="paySimGoalInput" inputmode="numeric" min="0" max="10000000" placeholder="例：15000">
+            <input type="text" id="paySimGoalInput" inputmode="numeric" pattern="[0-9]*" placeholder="例：15000">
           </label>
         </div>
         <button class="btn-primary" id="paySimSaveBtn" style="margin-top:12px;">儲存設定</button>

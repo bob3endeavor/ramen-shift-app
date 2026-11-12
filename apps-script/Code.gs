@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-11-10 month-ranking';
+const CODE_VERSION = '2026-11-13 pay-sim-settings';
 
 /* ============================================================
  * Script Properties
@@ -2728,6 +2728,7 @@ function doGet(e) {
     if (action === 'getWeek') return handleGetWeek_(who, p);
     if (action === 'getMonthHours') return handleGetMonthHours_(who, p);
     if (action === 'getMonthRanking') return handleGetMonthRanking_(who, p);
+    if (action === 'getPaySim') return handleGetPaySim_(who, p);
     if (action === 'getConfirmedWeek') return handleGetConfirmedWeek_(who, p);
     if (action === 'getAdminRoster') return handleGetAdminRoster_(who);
     if (action === 'getReminderConfig') return handleGetReminderConfig_(who);
@@ -2769,6 +2770,7 @@ function handleBootstrap_(who, p) {
 
   out.month = monthHoursData_(who, {});
   out.ranking = monthRankingData_(who, {});
+  out.paySim = paySimData_(who, {});
   return jsonOut_(out);
 }
 
@@ -3310,6 +3312,206 @@ function handleGetAdminRoster_(who) {
 }
 
 /* ============================================================
+ * 薪資模擬（員工本人の個人試算。正式な給与計算には一切触れない）
+ * ------------------------------------------------------------
+ * 設計：docs/superpowers/specs/2026-11-12-pay-simulation-design.md
+ * 対象者は isTipShareStaff_ と同じ基準（正職・支援を除く）。
+ * 本人の時給・目標は非表示の新規分頁2枚に保存する（時薪設定とは別物）。
+ *
+ * STEP 3 の範囲：設定2枚の保存・読み取りと、その往復（getPaySim/
+ * setPaySim の設定部分）だけ。確定実績の集計（entries/minutes/hours/
+ * days）は STEP 4 の confirmedMonthEntries_ が繋ぎ込むまで空のまま。
+ * ========================================================== */
+
+const PAY_SIM_WAGE_SHEET_NAME = '薪資模擬設定';
+const PAY_SIM_WAGE_HEADER = ['姓名', '時薪(員工自填)', '更新時間'];
+const PAY_SIM_GOAL_SHEET_NAME = '薪資模擬目標';
+const PAY_SIM_GOAL_HEADER = ['姓名', '年月', '月收入目標', '更新時間'];
+const PAY_SIM_SHEET_NOTE = '此分頁為員工自填的個人試算設定，與正式薪資無關';
+
+/** 新設時だけヘッダーを書いて隱藏する。既にあれば触らない（上の2分頁で共通） */
+function paySimSheet_(name, header, createIfMissing) {
+  const ss = ss_();
+  let sh = ss.getSheetByName(name);
+  if (!sh && createIfMissing) {
+    sh = ss.insertSheet(name);
+    sh.getRange(1, 1).setValue(PAY_SIM_SHEET_NOTE);
+    sh.getRange(2, 1, 1, header.length).setValues([header]).setFontWeight('bold');
+    sh.setFrozenRows(2);
+    sh.hideSheet();
+  }
+  return sh;
+}
+
+function paySimWageSheet_(createIfMissing) {
+  return paySimSheet_(PAY_SIM_WAGE_SHEET_NAME, PAY_SIM_WAGE_HEADER, createIfMissing);
+}
+
+function paySimGoalSheet_(createIfMissing) {
+  return paySimSheet_(PAY_SIM_GOAL_SHEET_NAME, PAY_SIM_GOAL_HEADER, createIfMissing);
+}
+
+/** [{name, hourlyWage, updatedAt, row}]（分頁が無ければ空陣列） */
+function readPaySimWages_() {
+  const sh = paySimWageSheet_(false);
+  if (!sh || sh.getLastRow() < 3) return [];
+  const rows = sh.getRange(3, 1, sh.getLastRow() - 2, 3).getDisplayValues();
+  const out = [];
+  rows.forEach(function (r, i) {
+    const name = String(r[0] || '').trim();
+    if (!name) return;
+    out.push({ name: name, hourlyWage: Number(r[1]) || 0, updatedAt: String(r[2] || ''), row: i + 3 });
+  });
+  return out;
+}
+
+/** [{name, month, monthlyGoal, updatedAt, row}]（分頁が無ければ空陣列） */
+function readPaySimGoals_() {
+  const sh = paySimGoalSheet_(false);
+  if (!sh || sh.getLastRow() < 3) return [];
+  const rows = sh.getRange(3, 1, sh.getLastRow() - 2, 4).getDisplayValues();
+  const out = [];
+  rows.forEach(function (r, i) {
+    const name = String(r[0] || '').trim();
+    const month = String(r[1] || '').trim();
+    if (!name || !month) return;
+    out.push({ name: name, month: month, monthlyGoal: Number(r[2]) || 0, updatedAt: String(r[3] || ''), row: i + 3 });
+  });
+  return out;
+}
+
+function paySimNow_() {
+  return Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
+}
+
+/** 姓名を主キーに upsert する（時給は1人1行） */
+function savePaySimWage_(name, hourlyWage) {
+  const sh = paySimWageSheet_(true);
+  const hit = readPaySimWages_().find(function (r) { return r.name === name; });
+  const row = hit ? hit.row : sh.getLastRow() + 1;
+  sh.getRange(row, 1, 1, 3).setValues([[name, hourlyWage, paySimNow_()]]);
+  SpreadsheetApp.flush();
+}
+
+/** (姓名, 年月) を主キーに upsert する（目標は1人×1ヶ月で1行） */
+function savePaySimGoal_(name, month, monthlyGoal) {
+  const sh = paySimGoalSheet_(true);
+  const hit = readPaySimGoals_().find(function (r) { return r.name === name && r.month === month; });
+  const row = hit ? hit.row : sh.getLastRow() + 1;
+  sh.getRange(row, 1, 1, 4).setValues([[name, month, monthlyGoal, paySimNow_()]]);
+  SpreadsheetApp.flush();
+}
+
+/**
+ * 翌月の引き継ぎ：対象年月の行があればそれを使う。無ければ直近の過去の
+ * 年月から探す（未来の行は見ない）。見つからなければ null。保存はしない
+ * （儲存設定を押した時だけ行ができる、§4 参照）。
+ * 姓名で絞り込んだ goalRows を受け取る（呼び出し側が readPaySimGoals_ を
+ * フィルタしてから渡す。試算表を読む関数と純粋な選択ロジックを分けるため）。
+ */
+function selectGoalForMonth_(goalRows, targetMonth) {
+  const exact = goalRows.find(function (r) { return r.month === targetMonth; });
+  if (exact) return { monthlyGoal: exact.monthlyGoal, inherited: false, fromMonth: null };
+
+  const past = goalRows
+    .filter(function (r) { return r.month < targetMonth; })
+    .sort(function (a, b) { return a.month < b.month ? 1 : a.month > b.month ? -1 : 0; });
+  if (past.length) return { monthlyGoal: past[0].monthlyGoal, inherited: true, fromMonth: past[0].month };
+
+  return { monthlyGoal: null, inherited: false, fromMonth: null };
+}
+
+/** 'YYYY-MM'（01〜12月）か */
+function isValidMonthStr_(s) {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(s == null ? '' : s));
+}
+
+/**
+ * 整数かつ範囲内かを確かめる。3通りを区別する：
+ *   未入力（undefined/null）        → null（その項目は変更しない）
+ *   入力されたが空文字／非数字/範囲外 → { ok:false }
+ *   入力されて有効                   → { ok:true, value }
+ * 空文字を Number('')=0 として受理しない（attendance.js の既知の穴と同種）。
+ */
+function normIntInRange_(raw, min, max) {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  if (!s || !/^\d+$/.test(s)) return { ok: false };
+  const n = Number(s);
+  if (n < min || n > max) return { ok: false };
+  return { ok: true, value: n };
+}
+
+/**
+ * GET ?action=getPaySim&month=YYYY-MM の中身（純データ関数）。
+ * STEP 3 時点では設定（時給・目標）だけを返す。entries/minutes/hours/days
+ * は STEP 4 で confirmedMonthEntries_ を繋ぎ込んでから埋める。
+ */
+function paySimData_(who, p) {
+  if (!isTipShareStaff_(who.roleTitle)) return { ok: true, eligible: false };
+
+  const win = resolveMonthWindow_(p);
+  const month = win.year + '-' + pad2_(win.month);
+
+  const wageRow = readPaySimWages_().find(function (r) { return r.name === who.name; });
+  const goalRows = readPaySimGoals_().filter(function (r) { return r.name === who.name; });
+  const goalPick = selectGoalForMonth_(goalRows, month);
+
+  return {
+    ok: true,
+    eligible: true,
+    month: month,
+    isCurrentMonth: win.isCurrent,
+    throughDay: win.today,
+    availableMonths: availableMonths_(),
+    hourlyWage: wageRow ? wageRow.hourlyWage : null,
+    monthlyGoal: goalPick.monthlyGoal,
+    goalInherited: goalPick.inherited,
+    goalFromMonth: goalPick.fromMonth,
+    entries: [],
+    minutes: 0,
+    hours: 0,
+    days: 0,
+  };
+}
+
+/** GET ?action=getPaySim&month=YYYY-MM */
+function handleGetPaySim_(who, p) {
+  if (who.role !== 'employee') return jsonOut_({ ok: false, error: 'employee_only' });
+  return jsonOut_(paySimData_(who, p));
+}
+
+/** POST { action:'setPaySim', hourlyWage?, month?, monthlyGoal? }（員工本人のみ） */
+function handleSetPaySim_(who, body) {
+  if (who.role !== 'employee') return jsonOut_({ ok: false, error: 'employee_only' });
+  if (!isTipShareStaff_(who.roleTitle)) return jsonOut_({ ok: true, eligible: false });
+
+  const monthRaw = body.month;
+  const monthProvided = monthRaw !== undefined && monthRaw !== null && String(monthRaw).trim() !== '';
+  if (monthProvided && !isValidMonthStr_(monthRaw)) return jsonOut_({ ok: false, error: 'bad_month' });
+
+  const win = resolveMonthWindow_(monthProvided ? { month: String(monthRaw).trim() } : {});
+  const month = win.year + '-' + pad2_(win.month);
+
+  const wageCheck = normIntInRange_(body.hourlyWage, 0, 10000);
+  if (wageCheck && !wageCheck.ok) return jsonOut_({ ok: false, error: 'bad_wage' });
+
+  const goalCheck = normIntInRange_(body.monthlyGoal, 0, 10000000);
+  if (goalCheck && !goalCheck.ok) return jsonOut_({ ok: false, error: 'bad_goal' });
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonOut_({ ok: false, error: 'busy_try_again' });
+  try {
+    if (wageCheck) savePaySimWage_(who.name, wageCheck.value);
+    if (goalCheck) savePaySimGoal_(who.name, month, goalCheck.value);
+  } finally {
+    lock.releaseLock();
+  }
+
+  return jsonOut_(paySimData_(who, { month: month }));
+}
+
+/* ============================================================
  * 提出通知（員工がシフトを出したら店主の個人 LINE に知らせる）
  * ------------------------------------------------------------
  * シフトは「確認設定」を押すたびに 1 日分ずつ書き込まれるので、
@@ -3523,6 +3725,7 @@ function doPost(e) {
     const action = body.action || 'submitShift';
     if (action === 'linkAccount') return handleLinkAccount_(who, body);
     if (action === 'submitShift') return handleSubmitShift_(who, body);
+    if (action === 'setPaySim') return handleSetPaySim_(who, body);
     if (action === 'unlinkLine') return handleUnlinkLine_(who);
     if (action === 'notifySubmit') return handleNotifySubmit_(who, body);
     if (action === 'testAdminNotify') return handleTestAdminNotify_(who);
@@ -3772,6 +3975,35 @@ function selfTest() {
     rankingExclusionReason_(exclusionRows, { name: '山田太郎 TARO' }), 'fulltime_excluded');
   eq('名簿に名前が無ければ exclusion は not_found',
     rankingExclusionReason_(exclusionRows, { name: '該月分頁にいない人' }), 'staff_not_found_in_month_sheet');
+
+  // --- 薪資模擬（STEP 3：設定の保存・引き継ぎ）
+  eq('時給：未入力はnull（変更しない）', normIntInRange_(undefined, 0, 10000), null);
+  eq('時給：空文字は0にせず拒否', normIntInRange_('', 0, 10000).ok, false);
+  eq('時給：範囲内の整数は通る', normIntInRange_('180', 0, 10000).ok, true);
+  eq('時給：範囲内の整数の値', normIntInRange_('180', 0, 10000).value, 180);
+  eq('時給：上限超えは拒否', normIntInRange_(10001, 0, 10000).ok, false);
+  eq('時給：小数は拒否', normIntInRange_('12.5', 0, 10000).ok, false);
+  eq('時給：負の数は拒否', normIntInRange_('-1', 0, 10000).ok, false);
+
+  eq('年月：YYYY-MMは通る', isValidMonthStr_('2026-11'), true);
+  eq('年月：13月は拒否', isValidMonthStr_('2026-13'), false);
+  eq('年月：空は拒否', isValidMonthStr_(''), false);
+
+  const goalExact = selectGoalForMonth_(
+    [{ month: '2026-10', monthlyGoal: 20000 }, { month: '2026-11', monthlyGoal: 30000 }], '2026-11');
+  eq('目標：対象月の行があればそれを使う', goalExact.monthlyGoal, 30000);
+  eq('目標：対象月の行があれば引き継ぎではない', goalExact.inherited, false);
+
+  const goalCarry = selectGoalForMonth_(
+    [{ month: '2026-09', monthlyGoal: 15000 }, { month: '2026-10', monthlyGoal: 20000 }], '2026-11');
+  eq('目標：無ければ直近の過去月から引き継ぐ', goalCarry.monthlyGoal, 20000);
+  eq('目標：引き継ぎフラグが立つ', goalCarry.inherited, true);
+  eq('目標：引き継ぎ元の年月も返す', goalCarry.fromMonth, '2026-10');
+
+  const goalFutureOnly = selectGoalForMonth_([{ month: '2026-12', monthlyGoal: 50000 }], '2026-11');
+  eq('目標：未来の行からは引き継がない', goalFutureOnly.monthlyGoal, null);
+
+  eq('目標：行が無ければnull', selectGoalForMonth_([], '2026-11').monthlyGoal, null);
 
   const msg = fails.length
     ? '✗ ' + fails.length + ' / ' + checked + ' 項失敗\n' + fails.join('\n')

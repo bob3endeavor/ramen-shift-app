@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261110">
+<link rel="stylesheet" href="css/style.css?v=20261113">
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
 /* LINE から開いた版だと app.js に伝える。Google 用のゲート画面を持たない
@@ -127,6 +127,14 @@ window.APP_AUTH_MODE = 'liff';
       </div>
     </div>
 
+    <!-- 排班 / 薪資模擬。薪資模擬は eligible:true を受けて初めて出る（既定 hidden）。 -->
+    <nav class="tab-bar" id="tabBar">
+      <button class="tab-btn is-on" id="tabBtnShift" type="button">排班</button>
+      <button class="tab-btn" id="tabBtnPay" type="button" hidden>薪資模擬</button>
+    </nav>
+
+    <div class="tab-panel" id="tabShift">
+
     <!-- 今週の確定シフト（試算表のセルに色が付いたものだけ。表示のみ） -->
     <div class="section">
       <div class="section-title"><span class="num">01</span><h2>本週班表</h2><span class="sub" id="thisWeekRange"></span></div>
@@ -185,6 +193,90 @@ window.APP_AUTH_MODE = 'liff';
         小費依這個時數比例分配（正職、支援不列入）。
       </div>
     </div>
+
+    </div><!-- /#tabShift -->
+
+    <!-- ============ 薪資模擬（個人收入試算。eligible:true の人だけ） ============ -->
+    <div class="tab-panel" id="tabPay" hidden>
+
+      <!-- 06: 本月薪資模擬（ヒーロー：円形プログレス＋金額） -->
+      <div class="section">
+        <div class="section-title"><span class="num">06</span><h2>本月薪資模擬</h2></div>
+        <div class="hero-tile">
+          <div class="hero-ring-wrap">
+            <svg class="hero-ring" viewBox="0 0 120 120">
+              <circle class="hero-ring-bg" cx="60" cy="60" r="52"></circle>
+              <circle class="hero-ring-fg" id="paySimRing" cx="60" cy="60" r="52"></circle>
+            </svg>
+            <span class="hero-ring-pct" id="paySimPct">0%</span>
+          </div>
+          <div class="hero-text">
+            <span class="hero-label">預估累積收入</span>
+            <span class="hero-amount"><b id="paySimIncome">0</b><span class="hero-unit">元</span></span>
+            <span class="hero-sub" id="paySimSub">—</span>
+          </div>
+        </div>
+        <select class="h-select" id="paySimMonth" style="margin-top:10px;"></select>
+        <div class="chip-strip" id="paySimChips"></div>
+      </div>
+
+      <!-- 07: 每月收入目標 -->
+      <div class="section">
+        <div class="section-title"><span class="num">07</span><h2>每月收入目標</h2></div>
+        <div class="hours-grid">
+          <div class="hours-card">
+            <span class="h-label">目標金額</span>
+            <span class="h-value"><b id="paySimGoalAmount">—</b><span class="h-unit">元</span></span>
+            <span class="h-sub" id="paySimGoalSub"></span>
+          </div>
+          <div class="hours-card">
+            <span class="h-label">距離目標還差</span>
+            <span class="h-value"><b id="paySimRemainAmount">—</b><span class="h-unit">元</span></span>
+            <span class="h-sub" id="paySimRemainSub"></span>
+          </div>
+        </div>
+        <div class="rank-bar-wrap" style="margin-top:12px; height:12px;">
+          <span class="rank-bar" id="paySimGoalBar" style="width:0%"></span>
+        </div>
+        <p class="rank-note" id="paySimGoalNote"></p>
+      </div>
+
+      <!-- ⚙ 設定（我的時薪・每月收入目標） -->
+      <div class="section">
+        <div class="section-title"><span class="num">⚙</span><h2>設定</h2></div>
+        <div class="remind-fields">
+          <label class="remind-field">
+            <span class="rf-label">我的時薪（元）</span>
+            <input type="number" id="paySimWageInput" inputmode="numeric" min="0" max="10000" placeholder="例：190">
+          </label>
+          <label class="remind-field">
+            <span class="rf-label">每月收入目標（元）</span>
+            <input type="number" id="paySimGoalInput" inputmode="numeric" min="0" max="10000000" placeholder="例：15000">
+          </label>
+        </div>
+        <button class="btn-primary" id="paySimSaveBtn" style="margin-top:12px;">儲存設定</button>
+        <p class="remind-msg" id="paySimSaveMsg"></p>
+      </div>
+
+      <!-- 08: 還需要上幾次班？ -->
+      <div class="section">
+        <div class="section-title"><span class="num">08</span><h2>還需要上幾次班？</h2></div>
+        <div class="need-grid" id="paySimNeedGrid"></div>
+        <p class="rank-note" id="paySimNeedEmpty" style="display:none;"></p>
+      </div>
+
+      <!-- 09: 本月出勤明細 -->
+      <div class="section" style="margin-bottom:20px;">
+        <div class="section-title"><span class="num">09</span><h2>本月出勤明細</h2></div>
+        <div class="preview-wrap"><table class="pay-table" id="paySimTable"></table></div>
+        <p class="this-week-empty" id="paySimTableEmpty" style="display:none;">本月還沒有確定的班</p>
+        <div class="note">
+          此頁面為個人收入試算，非實際薪資計算。只計算店長已確認（上色）的班，時數不扣除休息時間。
+        </div>
+      </div>
+
+    </div><!-- /#tabPay -->
+
   </div>
 </div>
 
@@ -222,9 +314,10 @@ window.APP_AUTH_MODE = 'liff';
 
 <div class="stamp-toast" id="stampToast">已送出</div>
 
-<script src="js/config.js?v=20261110"></script>
-<script src="js/demo-data.js?v=20261110"></script>
-<script src="js/auth.js?v=20261110"></script>
-<script src="js/app.js?v=20261110"></script>
+<script src="js/config.js?v=20261113"></script>
+<script src="js/demo-data.js?v=20261113"></script>
+<script src="js/auth.js?v=20261113"></script>
+<script src="js/pay-sim.js?v=20261113"></script>
+<script src="js/app.js?v=20261113"></script>
 </body>
 </html>

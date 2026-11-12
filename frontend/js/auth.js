@@ -59,6 +59,10 @@ const Auth = (function () {
     webapp_url_invalid: 'Script Properties 的 WEBAPP_URL 格式不對（要用 script.google.com/macros/s/…/exec，不是在瀏覽器打開後網址列上的 googleusercontent 網址）。',
     bad_weekday: '星期的設定值不正確。',
     bad_hour: '時段的設定值不正確。',
+    // 薪資模擬（個人試算設定）
+    bad_wage: '時薪請填 0〜10000 之間的整數。',
+    bad_goal: '目標金額請填 0〜10000000 之間的整數。',
+    bad_month: '月份格式不正確。',
   };
 
   const state = {

@@ -371,7 +371,7 @@
   .hours-card.primary .h-sub{ color:#8ba193; }
   /* 期間を選ぶプルダウン。カードは画面半分ぶんしか幅が無いので、
      ラベルの下に横いっぱいで敷いて文字を小さめにしてある。 */
-  .hours-card .h-select{
+  .h-select{
     width:100%; margin:1px 0 3px; padding:4px 5px; cursor:pointer;
     font-family:'Noto Sans TC', sans-serif; font-size:11px; font-weight:700;
     color:var(--ink); background:var(--paper);
@@ -702,3 +702,91 @@
     width:16px; height:16px; flex:0 0 16px; accent-color:var(--chili); cursor:pointer;
   }
   .remind-preview .rr-pick:disabled{ cursor:default; }
+
+  /* ---------- 薪資模擬 ---------- */
+
+  /* 員工頁のタブ（排班 / 薪資模擬）。管理頁のタブと同じ4ルール（precedent）。 */
+  .tab-bar{
+    display:flex; gap:2px; padding:0 20px; margin:-6px 0 18px;
+    border-bottom:2px solid var(--line-paper);
+  }
+  .tab-btn{
+    flex:1; padding:12px 8px; border:none; cursor:pointer;
+    background:transparent; color:var(--ink-soft);
+    font-family:'Noto Sans TC',sans-serif; font-size:15px; font-weight:700;
+    border-bottom:3px solid transparent; margin-bottom:-2px;
+  }
+  .tab-btn.is-on{ color:var(--chili-dark); border-bottom-color:var(--chili); }
+  .tab-panel[hidden]{ display:none; }
+
+  /* 06 ヒーロー：円形プログレス＋金額。背景は table.matrix と同じ罫線色（新しい色変数は増やさない）。 */
+  .hero-tile{
+    background:#2c3a32; border-radius:14px; padding:16px 16px 14px;
+    display:flex; align-items:center; gap:16px;
+  }
+  .hero-ring-wrap{ position:relative; width:84px; height:84px; flex:0 0 84px; }
+  .hero-ring{ width:84px; height:84px; transform:rotate(-90deg); }
+  .hero-ring-bg{
+    fill:none; stroke:rgba(255,255,255,0.12); stroke-width:10;
+  }
+  .hero-ring-fg{
+    fill:none; stroke:var(--yuzu); stroke-width:10; stroke-linecap:round;
+    transition:stroke-dashoffset .3s ease;
+  }
+  .hero-ring-pct{
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    font-family:'DotGothic16', monospace; font-size:16px; font-weight:700; color:var(--paper);
+  }
+  .hero-text{ display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .hero-label{ font-size:11px; color:#9fb3a6; font-weight:700; }
+  .hero-amount{ display:flex; align-items:baseline; gap:3px; }
+  .hero-amount b{
+    font-family:'DotGothic16', monospace; font-size:28px; line-height:1.1; color:var(--yuzu);
+  }
+  .hero-unit{ font-size:12px; color:#9fb3a6; }
+  .hero-sub{ font-size:10.5px; color:#8ba193; line-height:1.5; }
+
+  /* 統計チップ（總工時／出勤天數／我的時薪／還需要工時）。横スクロール。 */
+  .chip-strip{
+    display:flex; gap:8px; margin-top:12px; overflow-x:auto; padding-bottom:2px;
+  }
+  .chip{
+    flex:0 0 auto; display:flex; flex-direction:column; gap:3px;
+    background:var(--paper-2); border:1.4px solid var(--line-paper); border-radius:9px;
+    padding:8px 12px; min-width:84px;
+  }
+  .chip-label{ font-size:10px; color:var(--ink-soft); font-weight:700; }
+  .chip-value{ font-family:'DotGothic16', monospace; font-size:13px; color:var(--chili-dark); }
+
+  /* 08 必要シフト回数：班別ごとに2枚タイル。 */
+  .need-grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .need-tile{
+    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:11px;
+    padding:11px 12px; display:flex; flex-direction:column; gap:3px;
+  }
+  .need-name{ font-size:12.5px; font-weight:700; color:var(--ink); }
+  .need-time{ font-family:'DotGothic16', monospace; font-size:11px; color:var(--ink-soft); }
+  .need-count{ font-size:11px; color:var(--ink-soft); }
+  .need-count b{ font-family:'DotGothic16', monospace; font-size:18px; color:var(--chili-dark); }
+  .need-income{ font-size:10.5px; color:var(--negi); font-weight:700; }
+
+  /* 09 本月出勤明細。table.matrix（9.6px）は金額に小さすぎるため 12px の別定義。 */
+  table.pay-table{
+    border-collapse:collapse; width:100%;
+    font-family:'Noto Sans TC', sans-serif; font-size:12px; color:#d8d2c2;
+  }
+  table.pay-table th, table.pay-table td{
+    padding:7px 8px; border:1px solid #2c3a32; text-align:center;
+  }
+  table.pay-table th{ color:#9fb3a6; font-weight:700; }
+  table.pay-table tr.pay-total td{
+    color:var(--yuzu); font-weight:700; background:#1b2a22;
+  }
+
+  /* ⚙ 設定の数値入力。見た目は既存の .remind-field select に合わせる。 */
+  .remind-field input{
+    appearance:none; -webkit-appearance:none; border:none; background:transparent;
+    width:100%; font-family:'Noto Sans TC', sans-serif; font-size:14px; font-weight:700;
+    color:var(--ink);
+  }
+  .remind-field input:focus{ outline:none; }

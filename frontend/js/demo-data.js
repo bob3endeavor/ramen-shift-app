@@ -57,3 +57,28 @@ const DEMO_EMAILS = {
   "張小龍": "demo.chief@example.com",
   "李小華": "demo.staff@example.com",
 };
+
+/**
+ * 示範模式下的「薪資模擬」假資料。entries 的分鐘數加總 = DEMO_MONTH_MINUTES
+ * （3750 分＝62.5 小時）、天數 = DEMO_MONTH_DAYS（13 天），與 04/05 的假數字一致。
+ * day 只是月中的第幾天（1〜13），實際日期由呼叫端依當前年月拼出。
+ */
+const DEMO_PAY_SIM = {
+  hourlyWage: 190,
+  monthlyGoal: 15000,
+  entries: [
+    { day: 1, start: "10:30", end: "15:30", minutes: 300 },
+    { day: 2, start: "17:30", end: "21:30", minutes: 240 },
+    { day: 3, start: "10:30", end: "15:30", minutes: 300 },
+    { day: 4, start: "15:30", end: "21:30", minutes: 360 },
+    { day: 5, start: "17:30", end: "21:30", minutes: 240 },
+    { day: 6, start: "10:30", end: "15:30", minutes: 300 },
+    { day: 7, start: "15:30", end: "21:30", minutes: 360 },
+    { day: 8, start: "17:30", end: "21:30", minutes: 240 },
+    { day: 9, start: "10:30", end: "15:30", minutes: 300 },
+    { day: 10, start: "15:30", end: "21:30", minutes: 360 },
+    { day: 11, start: "17:30", end: "21:30", minutes: 240 },
+    { day: 12, start: "10:30", end: "15:30", minutes: 300 },
+    { day: 13, start: "11:00", end: "14:30", minutes: 210 },
+  ],
+};

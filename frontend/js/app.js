@@ -40,6 +40,8 @@
     confirmed: null,   // {roster, data:{date:{name:{status,text}}}}  本週の確定シフト（色付きセルのみ）
     confirmedError: '',
     preload: null,     // bootstrap で 1 回にまとめて届いた週/月のデータ
+    paySim: null,      // getPaySim の応答（§5 の形。eligible:false なら対象外）
+    paySimMonth: null, // 06 のプルダウンで見ている月 'YYYY-MM'
   };
 
   /* ---------------- date helpers ---------------- */
@@ -118,6 +120,11 @@
   const appMain = $('appMain');
   const submitBar = $('submitBar');
   const syncBanner = $('syncBanner');
+  const tabBtnShift = $('tabBtnShift');
+  const tabBtnPay = $('tabBtnPay');
+  const tabShift = $('tabShift');
+  const tabPay = $('tabPay');
+  let activeTab = 'shift';   // 排班 / 薪資模擬タブのどちらを見ているか
 
   /**
    * 入口は 2 つある：
@@ -145,7 +152,38 @@
     [authGate, bindGate, adminGate, chooseGate, appMain].forEach(function (node) {
       if (node) node.style.display = node === el ? 'block' : 'none';
     });
-    if (submitBar) submitBar.style.display = el === appMain ? 'flex' : 'none';
+    updateSubmitBar();
+  }
+
+  /**
+   * 「送出班表」バーは appMain を見ていて、かつ `排班` タブのときだけ出す。
+   * showOnly() とタブ切替の両方から呼ぶので、判定をここに1か所に集めてある。
+   */
+  function updateSubmitBar() {
+    if (!submitBar) return;
+    const onAppMain = !!(appMain && appMain.style.display === 'block');
+    submitBar.style.display = (onAppMain && activeTab === 'shift') ? 'flex' : 'none';
+  }
+
+  /** `排班` / `薪資模擬` タブの切替。對象外の人は薪資模擬タブ自体が出ない（updatePayTabVisibility）。 */
+  function switchTab(tab) {
+    activeTab = tab;
+    if (tabShift) tabShift.hidden = tab !== 'shift';
+    if (tabPay) tabPay.hidden = tab !== 'pay';
+    if (tabBtnShift) tabBtnShift.classList.toggle('is-on', tab === 'shift');
+    if (tabBtnPay) tabBtnPay.classList.toggle('is-on', tab === 'pay');
+    updateSubmitBar();
+  }
+
+  onClick('tabBtnShift', function () { switchTab('shift'); });
+  onClick('tabBtnPay', function () { switchTab('pay'); });
+
+  /** eligible:true を受け取って初めて薪資模擬タブのボタンを出す（既定で hidden）。 */
+  function updatePayTabVisibility() {
+    if (!tabBtnPay) return;
+    const eligible = !!(state.paySim && state.paySim.eligible);
+    tabBtnPay.hidden = !eligible;
+    if (!eligible && activeTab === 'pay') switchTab('shift');
   }
   function showBanner(kind, text) {
     syncBanner.className = `sync-banner show ${kind}`;
@@ -306,7 +344,7 @@
     const boot = await fetchBootstrap();
     const who = boot.who;
     // 1 回で届いたぶんは enterApp で再取得しない
-    state.preload = boot.legacy ? null : { week: boot.week, month: boot.month, confirmed: boot.confirmed, ranking: boot.ranking };
+    state.preload = boot.legacy ? null : { week: boot.week, month: boot.month, confirmed: boot.confirmed, ranking: boot.ranking, paySim: boot.paySim };
     setAuthBusy(false);
     if (!who.ok) {
       // LIFF 版には戻る先のログイン画面が無いので、バナーで再試行させる
@@ -445,7 +483,7 @@
       state.lineLoginReady = !!boot.who.lineLoginReady;
       state.lineLinked = !!boot.who.lineLinked;
       state.canOpenAdmin = !!boot.who.canOpenAdmin;
-      state.preload = boot.legacy ? null : { week: boot.week, month: boot.month, confirmed: boot.confirmed, ranking: boot.ranking };
+      state.preload = boot.legacy ? null : { week: boot.week, month: boot.month, confirmed: boot.confirmed, ranking: boot.ranking, paySim: boot.paySim };
     }
 
     await enterApp();
@@ -497,6 +535,8 @@
     else loadConfirmed();
     if (pre && pre.ranking && pre.ranking.ok) applyRanking(pre.ranking);
     else loadRanking();
+    if (pre && pre.paySim && pre.paySim.ok) applyPaySim(pre.paySim);
+    else loadPaySim();
 
     if (pre && pre.week) {
       applyWeek(pre.week);
@@ -1207,6 +1247,231 @@
     }
   }
 
+  /* ============================================================
+   * 薪資模擬（06〜09・⚙ 設定）
+   * 個人の自己申告時薪・目標による見積りであり、正式な給與ではない。
+   * 計算そのものは pay-sim.js（window.PaySim）に寄せてあり、ここは
+   * DOM の読み書きだけを行う。
+   * ========================================================== */
+
+  function fillPaySimMonthSelect() {
+    const sel = $('paySimMonth');
+    if (!sel) return;
+    const sim = state.paySim;
+    const fromServer = sim && sim.availableMonths;
+    const list = (Array.isArray(fromServer) && fromServer.length)
+      ? fromServer.slice() : fallbackMonths();
+    const cur = state.paySimMonth || list[0];
+    if (list.indexOf(cur) === -1) list.push(cur);
+    list.sort().reverse();
+    sel.innerHTML = list.map(function (k) {
+      return `<option value="${k}"${k === cur ? ' selected' : ''}>${monthLabel(k)}</option>`;
+    }).join('');
+  }
+
+  /**
+   * 示範模式用。DEMO_PAY_SIM（固定の時給・目標・確定実績）を呼ばれた月に
+   * 合わせて組み立てるだけで、乱数は使わない（毎回同じ結果）。
+   */
+  function demoPaySim(monthKey) {
+    const cur = `${today.getFullYear()}-${pad(today.getMonth() + 1)}`;
+    const key = monthKey || cur;
+    const isCur = key === cur;
+    const parts = key.split('-').map(Number);
+    const throughDay = isCur ? today.getDate() : new Date(parts[0], parts[1], 0).getDate();
+    const entries = DEMO_PAY_SIM.entries.map(function (e) {
+      return { date: key + '-' + pad(e.day), day: e.day, start: e.start, end: e.end, minutes: e.minutes };
+    });
+    const minutes = entries.reduce(function (s, e) { return s + e.minutes; }, 0);
+    return {
+      ok: true, eligible: true, month: key, isCurrentMonth: isCur, throughDay: throughDay,
+      availableMonths: fallbackMonths(),
+      hourlyWage: DEMO_PAY_SIM.hourlyWage, monthlyGoal: DEMO_PAY_SIM.monthlyGoal,
+      goalInherited: false, goalFromMonth: undefined,
+      entries: entries, minutes: minutes,
+      hours: Math.round((minutes / 60) * 10) / 10,
+      days: entries.length,
+    };
+  }
+
+  async function loadPaySim(monthKey) {
+    if (isDemoMode) { applyPaySim(demoPaySim(monthKey)); return; }
+    const res = await Auth.get('getPaySim', monthKey ? { month: monthKey } : {});
+    if (!res.ok) return;
+    applyPaySim(res);
+  }
+
+  function applyPaySim(res) {
+    state.paySim = res;
+    if (res.month) state.paySimMonth = res.month;
+    updatePayTabVisibility();
+    renderPaySim();
+  }
+
+  /**
+   * entries の start/end は後端の parseShiftCell_ が返した時刻文字列のみ
+   * （確定色かつ時刻2つが読めた列しか confirmedMonthEntries_ は返さない）。
+   * 排休や未確定セルの原文はここに来ないので esc() は不要。
+   */
+  function renderPaySim() {
+    const ringEl = $('paySimRing');
+    if (!ringEl) return;   // 薪資模擬タブを持たないページ
+    const sim = state.paySim;
+    if (!sim || !sim.eligible) return;
+
+    fillPaySimMonthSelect();
+
+    const wage = sim.hourlyWage;
+    const goal = sim.monthlyGoal;
+    const income = PaySim.estIncome(sim.minutes, wage);
+    const pct = PaySim.progressPct(income, goal);
+    const remainAmt = PaySim.remainingAmount(income, goal);
+    const remainHrs = PaySim.remainingHours(remainAmt, wage);
+
+    // ---- 06 ヒーロー（円形プログレス） ----
+    const CIRC = 2 * Math.PI * 52;
+    ringEl.style.strokeDasharray = CIRC.toFixed(1);
+    ringEl.style.strokeDashoffset = (CIRC * (1 - pct / 100)).toFixed(1);
+    $('paySimPct').textContent = pct + '%';
+    $('paySimIncome').textContent = income;
+    $('paySimSub').textContent = sim.note === 'month_sheet_not_found'
+      ? '該月分頁尚未建立'
+      : (sim.note === 'staff_not_found_in_month_sheet'
+          ? '該月分頁找不到你的姓名'
+          : `1 日〜${sim.throughDay} 日 ・ 上班 ${sim.days} 天`);
+
+    // ---- 統計チップ ----
+    const chipsEl = $('paySimChips');
+    if (chipsEl) {
+      chipsEl.innerHTML = [
+        { label: '總工時', value: `${sim.hours} 小時` },
+        { label: '出勤天數', value: `${sim.days} 天` },
+        { label: '我的時薪', value: wage != null ? `${wage} 元` : '尚未設定' },
+        { label: '還需要工時', value: `${remainHrs} 小時` },
+      ].map(function (c) {
+        return `<div class="chip"><span class="chip-label">${c.label}</span><span class="chip-value">${c.value}</span></div>`;
+      }).join('');
+    }
+
+    // ---- 07 每月收入目標 ----
+    $('paySimGoalAmount').textContent = goal != null ? goal : '尚未設定';
+    $('paySimGoalSub').textContent = sim.goalInherited
+      ? `沿用 ${sim.goalFromMonth || '上個月'} 的目標`
+      : '';
+    $('paySimRemainAmount').textContent = remainAmt;
+    $('paySimRemainSub').textContent = (goal > 0 && pct >= 100) ? '已達成目標 🎉' : '';
+    const barEl = $('paySimGoalBar');
+    if (barEl) barEl.style.width = (pct > 0 ? Math.max(2, pct) : 0) + '%';
+    $('paySimGoalNote').textContent = (goal > 0)
+      ? `已達成 ${pct}%　剩餘 ${Math.max(0, 100 - pct)}%`
+      : '尚未設定每月收入目標';
+
+    // ---- ⚙ 設定欄の初期値（打字中・保存直後は上書きしない） ----
+    const wageInput = $('paySimWageInput');
+    const goalInput = $('paySimGoalInput');
+    if (wageInput && document.activeElement !== wageInput && !wageInput.value) {
+      wageInput.value = wage != null ? wage : '';
+    }
+    if (goalInput && document.activeElement !== goalInput && !goalInput.value) {
+      goalInput.value = goal != null ? goal : '';
+    }
+
+    // ---- 08 還需要上幾次班？ ----
+    const types = PaySim.namedShiftTypes(sim.entries, PRESET_DEFS, dayMax);
+    const needGrid = $('paySimNeedGrid');
+    const needEmpty = $('paySimNeedEmpty');
+    if (needGrid && needEmpty) {
+      if (!(wage > 0)) {
+        needGrid.innerHTML = '';
+        needEmpty.style.display = 'block';
+        needEmpty.textContent = '請先在下方設定「我的時薪」才能估算。';
+      } else if (remainAmt <= 0) {
+        needGrid.innerHTML = '';
+        needEmpty.style.display = 'block';
+        needEmpty.textContent = '目標已達成，不需要再加班了 🎉';
+      } else if (!types.length) {
+        needGrid.innerHTML = '';
+        needEmpty.style.display = 'block';
+        needEmpty.textContent = '還沒有確定的班，無法估算班別。';
+      } else {
+        needEmpty.style.display = 'none';
+        needGrid.innerHTML = types.map(function (t) {
+          const perShift = PaySim.estIncome(t.minutes, wage);
+          const need = PaySim.shiftsNeeded(remainAmt, perShift);
+          return `<div class="need-tile">`
+            + `<span class="need-name">${t.name || '自訂時段'}</span>`
+            + `<span class="need-time">${t.start}–${t.end}</span>`
+            + `<span class="need-count"><b>${need}</b> 次</span>`
+            + `<span class="need-income">可賺 ${perShift} 元/次</span>`
+            + `</div>`;
+        }).join('');
+      }
+    }
+
+    // ---- 09 本月出勤明細 ----
+    const tableEl = $('paySimTable');
+    const tableEmptyEl = $('paySimTableEmpty');
+    if (tableEl && tableEmptyEl) {
+      if (!sim.entries.length) {
+        tableEl.innerHTML = '';
+        tableEmptyEl.style.display = 'block';
+      } else {
+        tableEmptyEl.style.display = 'none';
+        const nameByRange = {};
+        types.forEach(function (t) { nameByRange[t.start + '-' + t.end] = t.name; });
+        const rowsHtml = sim.entries.map(function (e) {
+          const name = nameByRange[e.start + '-' + e.end] || '—';
+          const hrs = Math.round((e.minutes / 60) * 10) / 10;
+          const inc = PaySim.estIncome(e.minutes, wage);
+          return `<tr><td>${e.day}</td><td>${name}</td><td>${hrs}</td><td>${inc}</td></tr>`;
+        }).join('');
+        tableEl.innerHTML =
+          '<tr><th>日期</th><th>班別</th><th>工時</th><th>預估收入</th></tr>'
+          + rowsHtml
+          + `<tr class="pay-total"><td colspan="2">總計</td><td>${sim.hours}</td><td>${income}</td></tr>`;
+      }
+    }
+  }
+
+  onChange('paySimMonth', function (e) { loadPaySim(e.target.value); });
+
+  const paySimSaveBtn = $('paySimSaveBtn');
+  if (paySimSaveBtn) {
+    paySimSaveBtn.onclick = async function () {
+      const wageInput = $('paySimWageInput');
+      const goalInput = $('paySimGoalInput');
+      const msgEl = $('paySimSaveMsg');
+      const wageVal = wageInput ? wageInput.value.trim() : '';
+      const goalVal = goalInput ? goalInput.value.trim() : '';
+
+      paySimSaveBtn.disabled = true;
+      if (msgEl) { msgEl.textContent = '儲存中…'; msgEl.className = 'remind-msg'; }
+
+      if (isDemoMode) {
+        if (wageVal) DEMO_PAY_SIM.hourlyWage = Math.max(0, Math.min(10000, Math.round(Number(wageVal)) || 0));
+        if (goalVal) DEMO_PAY_SIM.monthlyGoal = Math.max(0, Math.min(10000000, Math.round(Number(goalVal)) || 0));
+        applyPaySim(demoPaySim(state.paySimMonth));
+        paySimSaveBtn.disabled = false;
+        if (msgEl) { msgEl.textContent = '已儲存（示範模式）'; msgEl.className = 'remind-msg ok'; }
+        return;
+      }
+
+      const body = { action: 'setPaySim' };
+      if (wageVal) body.hourlyWage = wageVal;
+      if (goalVal) body.monthlyGoal = goalVal;
+      if (state.paySimMonth) body.month = state.paySimMonth;
+
+      const res = await Auth.post(body);
+      paySimSaveBtn.disabled = false;
+      if (!res.ok) {
+        if (msgEl) { msgEl.textContent = Auth.describeError(res.error); msgEl.className = 'remind-msg error'; }
+        return;
+      }
+      applyPaySim(res);
+      if (msgEl) { msgEl.textContent = '已儲存'; msgEl.className = 'remind-msg ok'; }
+    };
+  }
+
   /* ---------------- 7-day strip ---------------- */
 
   const dayStrip = $('dayStrip');
@@ -1501,6 +1766,7 @@
     renderMatrix();
     renderHours();
     renderRanking();
+    renderPaySim();
     updateBar();
   }
 

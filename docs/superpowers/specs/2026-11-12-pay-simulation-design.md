@@ -149,17 +149,28 @@
 
 0除算・null・負値を全部ここで吸収する。
 
-### `frontend/liff-shift.html`
+### UI 方向（STEP 2.5 で承認済み）
 
+3方向（A 食券＝ドットマトリクス進度 / B 看板ダッシュボード＝円形プログレス / C 進度優先バナー＝
+フルブリード・ゲージ）のモックアップをユーザーに提示し、**B 看板ダッシュボード**に決定。さらに
+「設定を触ってから下の結果が変わるのを見たい」という要望で、**`⚙ 設定` を一番下から `08` の直前に
+移動**した（確定版モックアップ：`v2-dashboard.html`、使い捨てなのでリポジトリには無い。この節が
+正本）。
+
+- **ヒーロー**（`06` の先頭）：`.hours-card.primary` 相当の暗色タイルの中に、円形プログレス
+  （SVG `<circle>` 2本、`stroke-dasharray`/`stroke-dashoffset` で達成率を表現。背景は `#2c3a32`
+  固定値＝`.pay-table` の罫線色と合わせた新規トーン、前景は `var(--yuzu)`）＋その脇に大きな金額
+  （預估累積收入）。下に月選択 `<select>`
+- 横スクロールの統計チップ（總工時／出勤天數／我的時薪／還需要工時）
+- **`⚙ 設定`（我的時薪・每月收入目標・`儲存設定`）を `08` の直前に配置**（`07` の後、`08` の前）。
+  ここで値を変えて保存すると、往復なしで上の金額・円形プログレスと下の `08` が両方再描画される
+- `08 還需要上幾次班？` — 班別ごとに2枚タイル（名称／時間帯／次數／可賺收入）
+- `09 本月出勤明細` — `.preview-wrap` の中に表（日期／班別／工時／預估收入 ＋ 總計行）。空状態あり
+- `.note`：「此頁面為個人收入試算，非實際薪資計算。」＋確定色のみ集計＋休憩を引かない旨
+
+その他の骨格は変更なし：
 - `#appMain`（L111）直下に `<nav class="tab-bar" id="tabBar">`（`排班` / `薪資模擬`）、既存の
   `00`〜`05` を `<div class="tab-panel" id="tabShift">` で包む
-- `<div class="tab-panel" id="tabPay" hidden>` を追加。中身：
-  - `06 本月薪資模擬` — 預估累積收入（金額を大きく）／總工時／出勤天數。`<select id="paySimMonth">`
-  - `07 每月收入目標` — 目標金額・預估累積收入・バー・已達成%／剩餘%・距離目標還差・還需要工作時數
-  - `08 還需要上幾次班？` — 班別｜次數｜可賺收入
-  - `09 本月出勤明細` — 日期／班別／工時／預估收入 ＋ 總計行。空状態あり
-  - `⚙ 設定`（我的時薪・每月收入目標・`儲存設定`）
-  - `.note`：「此頁面為個人收入試算，非實際薪資計算。」＋確定色のみ集計＋休憩を引かない旨
 - `薪資模擬` タブのボタンは既定で `hidden`。`eligible:true` を受けて初めて出す
 - `?v=` を4ファイル全部更新（`liff-shift.html` / `index.html` / `admin.html` /
   `docs/richmenu.html`）。`docs/richmenu.html:70` は古い日付のまま残っているので揃える
@@ -167,12 +178,13 @@
 ### `frontend/css/style.css`
 
 末尾に `/* ---------- 薪資模擬 ---------- */` ブロック。`.tab-bar` / `.tab-btn` / `.tab-btn.is-on` /
-`.tab-panel[hidden]` を移植（未マージ `admin.html` の4ルールが先例）。バーは `.rank-bar-wrap` /
-`.rank-bar`（幅はインライン `style`）、カードは `.hours-grid` / `.hours-card.primary` / `.h-value` /
-`.h-sub`、入力は `.remind-fields` / `.remind-field` / `.rf-label` / `.btn-primary` / `.remind-msg`
-を流用。明細表は `.preview-wrap` の中に `.pay-table` を新設（`table.matrix` は 9.6px で金額に
-小さすぎるため 12px）。**既存トークンのみ**（`--yuzu` を金額、`--negi`/`--chili` をバー）。新しい色は
-足さない。
+`.tab-panel[hidden]` を移植（未マージ `admin.html` の4ルールが先例）。入力は `.remind-fields` /
+`.remind-field` / `.rf-label` / `.btn-primary` / `.remind-msg` を流用。明細表は `.preview-wrap` の
+中に `.pay-table` を新設（`table.matrix` は 9.6px で金額に小さすぎるため 12px）。円形プログレスは
+新規 `.hero-tile` / `.hero-ring` / `.hero-text` ＋ 統計チップ用の新規 `.chip-strip` / `.chip`、
+必要シフトの2枚タイル用の新規 `.need-grid` / `.need-tile`。**色トークンは既存のみ**（進捗の前景は
+`var(--yuzu)`、金額は `var(--chili-dark)`、補助テキストは `var(--ink-soft)` 系）。新しい色変数は
+増やさない。モックアップの確定版は `v2-dashboard.html`（使い捨て、リポジトリ外）を参照。
 
 ### `frontend/js/app.js`
 
@@ -203,10 +215,10 @@
 
 | STEP | 内容 | ゲート |
 |---|---|---|
-| 0 | 本設計書を書いてコミット | — |
+| 0 | 本設計書を書いてコミット | **完了**（commit `5d07446`） |
 | 1-2 | 調査・設計（完了済み。本書がその成果） | — |
-| 2.5 | UI モックアップ HTML で確認を取る。`frontend-design` で方向性 → `ui-ux-pro-max` で Design System に落とす。スマホ幅で実物に近い静的 HTML を作り承認を得る | **承認必須。ここで止まる** |
-| 3 | 個人設定の保存（分頁2枚・`getPaySim`/`setPaySim` の設定部分） | |
+| 2.5 | UI モックアップ HTML で確認を取る。`frontend-design` で方向性 → `ui-ux-pro-max` で Design System に落とす。スマホ幅で実物に近い静的 HTML を作り承認を得る | **承認済み**。B 看板ダッシュボード＋設定を08の前に移動（§6「UI 方向」参照） |
+| 3 | 個人設定の保存（分頁2枚・`getPaySim`/`setPaySim` の設定部分） | 次はここから |
 | 4 | 確定実績の取得・集計（`confirmedMonthEntries_`） | |
 | 5 | 収入シミュレーションの計算（`pay-sim.js` ＋ テスト） | |
 | 6 | 必要シフト回数（班別自動抽出 ＋ テスト） | |

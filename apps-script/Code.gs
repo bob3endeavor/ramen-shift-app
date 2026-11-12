@@ -3123,6 +3123,37 @@ function monthMinutesByPerson_(sheet, throughDay) {
   });
 }
 
+/**
+ * 薪資模擬の「確定実績」。本人の1行だけを読み、背景色が確定（黄・緑）かつ
+ * 時刻2つが読める列だけを拾う（排休・未確定・跨月ミラー列は除外）。
+ * monthMinutesByPerson_ と違い全員ぶんではなく1人・1回の読み取りに絞る
+ * （getDisplayValues/getBackgrounds を1行だけ呼ぶ。§5 のコスト方針）。
+ * 名簿に本人がいなければ null（0件確定の月と区別するため）。
+ */
+function confirmedMonthEntries_(sheet, name, throughDay) {
+  const person = getRoster_(sheet).find(function (p) { return p.name === name; });
+  if (!person) return null;
+
+  const lastCol = sheet.getLastColumn();
+  const header = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  const range = sheet.getRange(person.row, 1, 1, lastCol);
+  const values = range.getDisplayValues()[0];
+  const colors = range.getBackgrounds()[0];
+
+  const entries = [];
+  for (let c = 0; c < header.length; c++) {
+    const day = Number(header[c]);
+    if (!day || day < 1 || day > throughDay) continue;
+    if (cellColorStatus_(colors[c]) !== 'confirmed') continue;
+    const shift = parseShiftCell_(values[c]);
+    if (!shift || shift.off) continue;
+    const mins = shiftMinutes_(shift);
+    if (mins <= 0) continue;
+    entries.push({ day: day, start: shift.start, end: shift.end, minutes: mins });
+  }
+  return entries;
+}
+
 /** handleGetMonthHours_ の中身（bootstrap から同梱するために分けてある） */
 function monthHoursData_(who, p) {
   const win = resolveMonthWindow_(p);
@@ -3444,8 +3475,7 @@ function normIntInRange_(raw, min, max) {
 
 /**
  * GET ?action=getPaySim&month=YYYY-MM の中身（純データ関数）。
- * STEP 3 時点では設定（時給・目標）だけを返す。entries/minutes/hours/days
- * は STEP 4 で confirmedMonthEntries_ を繋ぎ込んでから埋める。
+ * 設定（時給・目標）と確定実績（confirmedMonthEntries_）をまとめて返す。
  */
 function paySimData_(who, p) {
   if (!isTipShareStaff_(who.roleTitle)) return { ok: true, eligible: false };
@@ -3457,7 +3487,7 @@ function paySimData_(who, p) {
   const goalRows = readPaySimGoals_().filter(function (r) { return r.name === who.name; });
   const goalPick = selectGoalForMonth_(goalRows, month);
 
-  return {
+  const out = {
     ok: true,
     eligible: true,
     month: month,
@@ -3473,6 +3503,26 @@ function paySimData_(who, p) {
     hours: 0,
     days: 0,
   };
+
+  const sheet = monthSheet_(win.year, win.month);
+  if (!sheet) {
+    out.note = 'month_sheet_not_found';
+    return out;
+  }
+
+  const raw = confirmedMonthEntries_(sheet, who.name, win.today);
+  if (raw === null) {
+    out.note = 'staff_not_found_in_month_sheet';
+    return out;
+  }
+
+  out.entries = raw.map(function (e) {
+    return { date: month + '-' + pad2_(e.day), day: e.day, start: e.start, end: e.end, minutes: e.minutes };
+  });
+  out.minutes = out.entries.reduce(function (sum, e) { return sum + e.minutes; }, 0);
+  out.days = out.entries.length;
+  out.hours = round1_(out.minutes / 60);
+  return out;
 }
 
 /** GET ?action=getPaySim&month=YYYY-MM */

@@ -766,6 +766,9 @@
   }
   .as-shortage-ok{ margin:0; font-size:12px; color:var(--negi); font-weight:700; }
 
+  /* 套用／復原（STEP6） */
+  .as-draft-actions{ display:flex; align-items:center; gap:12px; margin-top:12px; }
+
   /* 個別DMになったので、試送対象を選ぶチェックボックスを行に置く */
   .remind-preview label.remind-row{ cursor:pointer; }
   .remind-preview label.remind-row.off{ opacity:.65; cursor:default; }

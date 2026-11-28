@@ -554,6 +554,7 @@
       renderAutoShiftPairs(state.autoShift.pairs);
       setAutoShiftConfigMsg('warn', '示範模式無法讀取／儲存設定。');
       $('autoShiftSaveConfig').disabled = true;
+      renderAutoShiftUndoVisibility(); // 示範模式は lastBatch を持たないので、ここで必ず隠れる
       return;
     }
 
@@ -572,6 +573,7 @@
     renderAutoShiftNeeds(res.needs || []);
     renderAutoShiftStaff(res.staff || []);
     renderAutoShiftPairs(res.pairs || []);
+    renderAutoShiftUndoVisibility();
   }
 
   $('autoShiftSaveConfig').onclick = async function () {
@@ -611,6 +613,16 @@
     const el = $('autoShiftDraftMsg');
     el.className = 'remind-msg' + (kind ? ' ' + kind : '');
     el.textContent = text || '';
+  }
+
+  /**
+   * 「直前の套用を復原」ボタンの表示/非表示を一本化（loadAutoShiftConfig・
+   * 套用成功後・復原成功後の3箇所から呼ぶ。style.display のトグルをここ以外に
+   * 書かない）。示範模式は lastBatch を持たないので常に隠れる。
+   */
+  function renderAutoShiftUndoVisibility() {
+    const show = !isDemoMode && !!(state.autoShift && state.autoShift.lastBatch);
+    $('autoShiftUndoBtn').style.display = show ? '' : 'none';
   }
 
   /**
@@ -933,6 +945,66 @@
     $('autoShiftDraftArea').style.display = '';
     renderAutoShiftDraft();
     renderAutoShiftShortages();
+  };
+
+  /**
+   * 草案を試算表に套用する（STEP6）。示範模式では後端が無いので、
+   * 確認すら出さずにメッセージだけ出して止める（autoShiftSaveConfig の
+   * isDemoMode ガードと同じ形）。
+   */
+  $('autoShiftApplyBtn').onclick = async function () {
+    if (isDemoMode) {
+      setAutoShiftDraftMsg('warn', '示範模式無法套用到試算表。');
+      return;
+    }
+    if (!state.autoShiftDraft) return; // 草案が無ければ押せないはずだが、念のため
+
+    if (!confirm('套用後，確定的班表會立即出現在員工的「今週のシフト」頁面，確定要套用嗎？')) return;
+
+    const btn = $('autoShiftApplyBtn');
+    btn.disabled = true;
+    setAutoShiftDraftMsg('', '套用中…');
+
+    const res = await Auth.post({ action: 'applyAutoShift', assign: state.autoShiftDraft.assign });
+    btn.disabled = false;
+
+    if (!res.ok) {
+      // 失敗時は state.autoShiftDraft に触らない：店長が指摘されたセルを直して再試行できる。
+      setAutoShiftDraftMsg('error', '⚠ ' + Auth.describeError(res.error));
+      return;
+    }
+
+    // 套用が成功した時点で草案は本物の班表になった。編集できそうに見えて
+    // 実は何にも紐づかない草案を画面に残すより、消して隠す方が誤解が無い。
+    state.autoShift = res;
+    state.autoShiftDraft = null;
+    $('autoShiftDraftArea').style.display = 'none';
+    setAutoShiftDraftMsg('ok', '已套用到試算表。');
+    renderAutoShiftUndoVisibility();
+    await loadWeek(); // 上の「全員班表」もその場で確定後の内容/色に更新する
+  };
+
+  /** 直前の套用バッチを復原する（STEP6）。 */
+  $('autoShiftUndoBtn').onclick = async function () {
+    if (isDemoMode || !state.autoShift || !state.autoShift.lastBatch) return;
+    if (!confirm('直前の套用を取消して元の内容に戻します。よろしいですか？')) return;
+
+    const btn = $('autoShiftUndoBtn');
+    btn.disabled = true;
+    setAutoShiftDraftMsg('', '復原中…');
+
+    const res = await Auth.post({ action: 'undoAutoShift', batchId: state.autoShift.lastBatch.batchId });
+    btn.disabled = false;
+
+    if (!res.ok) {
+      setAutoShiftDraftMsg('error', '⚠ ' + Auth.describeError(res.error));
+      return;
+    }
+
+    state.autoShift = res;
+    renderAutoShiftUndoVisibility();
+    setAutoShiftDraftMsg('ok', '已復原。');
+    await loadWeek();
   };
 
   /* ============================================================

@@ -39,6 +39,32 @@ const AUTO_SHIFT_LOG_HEADER = ['批次ID', '套用時間', '日期', '姓名', '
 
 const AUTO_SHIFT_SHEET_NOTE = '此分頁為 AI 自動排班的設定/紀錄，可直接在試算表上編輯，與正式排班分頁無關';
 
+/* ------------------------------------------------------------
+ * 套用（確定）時に塗る背景色。plan の確定色table由来の固定値——
+ * スタイルの選択ではなく、cellColorStatus_ の判定（Code.gs）と
+ * 噛み合うことが前提のハード要件（A2 で自己検証する）。
+ * ---------------------------------------------------------- */
+const AUTO_SHIFT_COLOR_OPENER = '#ffe599';     // 黄 = 開早担当
+const AUTO_SHIFT_COLOR_CONFIRMED = '#b6d7a8';  // 緑 = その他の確定
+const AUTO_SHIFT_COLOR_OFF = '#d9d9d9';        // 灰 = 排休
+
+/** この3色が cellColorStatus_（Code.gs）に意図どおり判定されるかの自己検証。
+ *  色と判定がずれると、確定が社員の週表に出てこなくなる——applyAutoShift_ の
+ *  書き込みより前に毎回走らせる、安い静的チェック。 */
+function assertAutoShiftColors_() {
+  if (cellColorStatus_(AUTO_SHIFT_COLOR_OPENER) !== 'confirmed') throw new Error('opener color must read as confirmed');
+  if (cellColorStatus_(AUTO_SHIFT_COLOR_CONFIRMED) !== 'confirmed') throw new Error('confirmed color must read as confirmed');
+  if (cellColorStatus_(AUTO_SHIFT_COLOR_OFF) !== 'off') throw new Error('off color must read as off');
+}
+
+/** 営業時間の上限（frontend/js/app.js:68 の dayMax と同じ規則のサーバー側版）。
+ *  土曜だけ22:00閉店、他の曜日は21:30。 */
+const AUTO_SHIFT_OPEN_TIME = '10:30';
+function autoShiftDayMax_(dateStr) {
+  const d = parseISO_(dateStr); // 既存ヘルパー、Code.gs
+  return d.getDay() === 6 ? '22:00' : '21:30';
+}
+
 // 一度に書き込める行数の保険上限（readRoster_ の MAX_STAFF_ROWS と同じ考え方）
 const AUTO_SHIFT_MAX_NEEDS_ROWS = 56;   // 7日 × 最大8時段ぶん
 const AUTO_SHIFT_MAX_STAFF_ROWS = 100;
@@ -47,6 +73,11 @@ const AUTO_SHIFT_MAX_PAIR_ROWS = 300;
 const AUTO_SHIFT_WEIGHTS_PROP = 'AUTO_SHIFT_WEIGHTS';
 const AUTO_SHIFT_WEIGHT_KEYS = ['fairness', 'weeklyGoal', 'skill', 'pair', 'continuity', 'fragment'];
 const AUTO_SHIFT_WEIGHTS_DEFAULT = { fairness: 3, weeklyGoal: 2, skill: 2, pair: 1, continuity: 2, fragment: 1 };
+
+/** 直前の套用（批次）。`自動排班紀錄` は追記のみ（undo で消さない）ので、
+ *  最終行を見ても「既に復原された」ことが分からない——だから紀錄分頁を
+ *  見るのではなく Script Property で別管理する（STEP6 の controller's ruling）。 */
+const AUTO_SHIFT_LAST_BATCH_PROP = 'AUTO_SHIFT_LAST_BATCH';
 
 /** 新設時だけヘッダーを書いて隱藏する。既にあれば触らない（paySimSheet_ と同じ流儀） */
 function autoShiftSheet_(name, header, createIfMissing) {
@@ -206,6 +237,20 @@ function saveAutoShiftWeightsPatch_(patch) {
   return merged;
 }
 
+/** { batchId, appliedAt } | null（readAutoShiftWeights_ と同じ防御的 try/catch） */
+function readAutoShiftLastBatch_() {
+  let raw = null;
+  try {
+    raw = JSON.parse(props_().getProperty(AUTO_SHIFT_LAST_BATCH_PROP) || 'null');
+  } catch (err) {
+    raw = null;
+  }
+  if (raw && typeof raw === 'object' && raw.batchId && raw.appliedAt) {
+    return { batchId: String(raw.batchId), appliedAt: String(raw.appliedAt) };
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------
  * 書き込み（配列 → 分頁。既存データ行を全部置き換える設定画面向けの
  * 「まるごと上書き」。紀錄分頁だけは追記なので、ここでは触らない）
@@ -303,6 +348,21 @@ function validateAutoShiftWeightsPatch_(raw) {
     if (n && n.ok) out[k] = n.value;
   });
   return out;
+}
+
+/**
+ * 套用の1セルぶんの検証（applyAutoShift_ 専用。isHHMM_/toMin_/normTime_ は
+ * handleSubmitShift_ / validateAutoShiftNeedsRow_ と同じ既存 Code.gs ヘルパー）。
+ * off → { off: true }。それ以外は start/end が HH:MM・順序・営業時間内で
+ * あることまで確かめてから正規化して返す。どれかに失敗したら null。
+ */
+function validateAutoShiftApplyEntry_(dateStr, entry) {
+  if (entry && entry.off) return { off: true };
+  if (!entry || !isHHMM_(entry.start) || !isHHMM_(entry.end)) return null;
+  if (toMin_(entry.end) <= toMin_(entry.start)) return null;
+  if (toMin_(entry.start) < toMin_(AUTO_SHIFT_OPEN_TIME)) return null;
+  if (toMin_(entry.end) > toMin_(autoShiftDayMax_(dateStr))) return null;
+  return { off: false, start: normTime_(entry.start), end: normTime_(entry.end), opener: !!entry.opener };
 }
 
 /* ------------------------------------------------------------
@@ -476,6 +536,7 @@ function getAutoShiftConfig_() {
     pairs: readAutoShiftPairs_(),
     weights: readAutoShiftWeights_(),
     fairness: autoShiftFairnessStats_(),
+    lastBatch: readAutoShiftLastBatch_(),
   };
 }
 
@@ -536,6 +597,187 @@ function setAutoShiftConfig_(body) {
 }
 
 /* ------------------------------------------------------------
+ * 套用／復原（草案を試算表に書き込む・取り消す。STEP6）
+ * ------------------------------------------------------------
+ * applyAutoShift_ は setAutoShiftConfig_ と同じ「全部検証してから書く」
+ * 規律に従う：assign の全セルが検証を通るまで、どのセルにも書き込まない。
+ * 1回の套用は7日×roster人数ぶんのセルになりうるが、setValues/setBackgrounds
+ * は分頁（日）ごとに1回だけ呼ぶ——plan の明示的な性能要件。
+ * ---------------------------------------------------------- */
+
+/**
+ * POST { action:'applyAutoShift', assign: { 'YYYY-MM-DD': { 姓名: {start,end,opener} | {off:true} } } }
+ * assign に出てこない日付・姓名のセルは絶対に触らない（空白セルは埋めない、
+ * というこの機能全体のルールの、書き込み側への適用）。
+ */
+function applyAutoShift_(who, body) {
+  if (!who.isAdmin) return jsonOut_({ ok: false, error: 'admin_only' });
+  assertAutoShiftColors_();
+
+  const assign = (body && body.assign && typeof body.assign === 'object') ? body.assign : {};
+  const dates = Object.keys(assign);
+
+  // 1. 検証のみのパス：1セルでも失敗したら、何も書かずに即座に返す。
+  for (let di = 0; di < dates.length; di++) {
+    const date = dates[di];
+    const loc = locateDate_(date);
+    if (!loc) return jsonOut_({ ok: false, error: 'sheet_or_date_not_found', date: date, name: '' });
+
+    const roster = getRoster_(loc.sheet);
+    const names = Object.keys(assign[date] || {});
+    for (let ni = 0; ni < names.length; ni++) {
+      const name = names[ni];
+      if (!roster.some(function (p) { return p.name === name; })) {
+        return jsonOut_({ ok: false, error: 'staff_not_found', date: date, name: name });
+      }
+      if (!validateAutoShiftApplyEntry_(date, assign[date][name])) {
+        return jsonOut_({ ok: false, error: 'bad_entry', date: date, name: name });
+      }
+    }
+  }
+
+  // 2. 全件が通ったので、ロック内でまとめて書く（setAutoShiftConfig_ と同じ流儀）。
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonOut_({ ok: false, error: 'busy_try_again' });
+  try {
+    const batchId = Utilities.getUuid().replace(/-/g, '');
+    const appliedAt = Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
+    const logMap = readAutoShiftLogByDateName_();
+    const logRows = [];
+
+    dates.forEach(function (date) {
+      const dayAssign = assign[date] || {};
+      if (!Object.keys(dayAssign).length) return; // この日付は誰も触っていない：読み書きごと省く
+
+      const loc = locateDate_(date);
+      const roster = getRoster_(loc.sheet);
+      const range = loc.sheet.getRange(STAFF_START_ROW, loc.col, roster.length, 1);
+      // 書き換える前に、まず全員ぶんの今の内容/色を読む
+      // （触らない人の行をそのまま書き戻すのにも、触る人の「原內容/原底色」にも必要）。
+      const values = range.getValues();
+      const colors = range.getBackgrounds();
+
+      roster.forEach(function (person, i) {
+        const entry = dayAssign[person.name];
+        if (entry === undefined) return; // 草案が触っていないセル：絶対に埋めない
+
+        const parsed = validateAutoShiftApplyEntry_(date, entry); // 検証済みなので必ず truthy
+        const originalContent = values[i][0];
+        const originalColor = colors[i][0];
+
+        // 「當時希望」：紀錄に既にこの日付+姓名の行があれば、そちらの wishText を
+        // 引き継ぐ（二回目以降の套用で originalContent を使うと、それは前回の
+        // 套用結果であって本人の希望ではないので、公平性の履歴が壊れる）。
+        const logHit = logMap[date + '|' + person.name];
+        const wishText = logHit ? logHit.wishText : originalContent;
+
+        let newContent, newColor, label;
+        if (parsed.off) {
+          newContent = '排休\nday off';
+          newColor = AUTO_SHIFT_COLOR_OFF;
+          label = '排休';
+        } else if (parsed.opener) {
+          newContent = parsed.start + '\n' + parsed.end;
+          newColor = AUTO_SHIFT_COLOR_OPENER;
+          label = '開早';
+        } else {
+          newContent = parsed.start + '\n' + parsed.end;
+          newColor = AUTO_SHIFT_COLOR_CONFIRMED;
+          label = '確定';
+        }
+
+        values[i][0] = newContent;
+        colors[i][0] = newColor;
+        logRows.push([batchId, appliedAt, date, person.name, originalContent, originalColor, newContent, wishText, label]);
+      });
+
+      range.setValues(values);
+      range.setBackgrounds(colors);
+    });
+
+    // 紀錄への追記は、グリッドへの書き込みとはっきり分けて1回だけ行う
+    // （日ごとのループの中で appendRow しない）。
+    if (logRows.length) {
+      const logSheet = autoShiftLogSheet_(true);
+      logSheet.getRange(logSheet.getLastRow() + 1, 1, logRows.length, AUTO_SHIFT_LOG_HEADER.length).setValues(logRows);
+    }
+
+    props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
+  } finally {
+    lock.releaseLock();
+  }
+
+  SpreadsheetApp.flush();
+  return jsonOut_(getAutoShiftConfig_());
+}
+
+/**
+ * POST { action:'undoAutoShift', batchId: '<id>' }
+ * `自動排班紀錄` の該当バッチの行から、原內容/原底色を読んで書き戻す。
+ * 紀錄自体には追記も削除もしない——適用した事実の履歴として残す。
+ */
+function undoAutoShift_(who, body) {
+  if (!who.isAdmin) return jsonOut_({ ok: false, error: 'admin_only' });
+
+  const batchId = body && body.batchId;
+  const logSheet = autoShiftLogSheet_(false);
+  if (!batchId || !logSheet || logSheet.getLastRow() < 3) {
+    return jsonOut_({ ok: false, error: 'batch_not_found' });
+  }
+
+  const rows = logSheet.getRange(3, 1, logSheet.getLastRow() - 2, AUTO_SHIFT_LOG_HEADER.length).getValues();
+  const matches = [];
+  rows.forEach(function (r) {
+    if (String(r[0] || '') === String(batchId)) {
+      matches.push({ date: String(r[2] || ''), name: String(r[3] || ''), originalContent: r[4], originalColor: r[5] });
+    }
+  });
+  if (!matches.length) return jsonOut_({ ok: false, error: 'batch_not_found' });
+
+  const byDate = {};
+  matches.forEach(function (m) {
+    if (!byDate[m.date]) byDate[m.date] = [];
+    byDate[m.date].push(m);
+  });
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonOut_({ ok: false, error: 'busy_try_again' });
+  try {
+    Object.keys(byDate).forEach(function (date) {
+      const loc = locateDate_(date);
+      if (!loc) return; // 分頁の構造が後から変わった等：この日付だけは諦める（既知の制約）
+
+      const roster = getRoster_(loc.sheet);
+      const range = loc.sheet.getRange(STAFF_START_ROW, loc.col, roster.length, 1);
+      const values = range.getValues();
+      const colors = range.getBackgrounds();
+
+      byDate[date].forEach(function (m) {
+        const idx = roster.findIndex(function (p) { return p.name === m.name; });
+        if (idx === -1) return; // 既に名簿から外れた人：この人だけ諦める
+        values[idx][0] = m.originalContent;
+        colors[idx][0] = m.originalColor;
+      });
+
+      range.setValues(values);
+      range.setBackgrounds(colors);
+    });
+
+    // 取り消した批次が「直前の套用」として記録されているときだけ、その印を消す
+    // （UI は基本的に直前の批次しか復原させないが、念のため一致を確認する）。
+    const lastBatch = readAutoShiftLastBatch_();
+    if (lastBatch && lastBatch.batchId === batchId) {
+      props_().deleteProperty(AUTO_SHIFT_LAST_BATCH_PROP);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+
+  SpreadsheetApp.flush();
+  return jsonOut_(getAutoShiftConfig_());
+}
+
+/* ------------------------------------------------------------
  * doGet / doPost から呼ぶ入口（管理員限定）
  * ---------------------------------------------------------- */
 
@@ -551,4 +793,14 @@ function handleSetAutoShiftConfig_(who, body) {
   const result = setAutoShiftConfig_(body);
   if (!result.ok) return jsonOut_(result);
   return jsonOut_(getAutoShiftConfig_());
+}
+
+/** POST { action:'applyAutoShift', assign }（管理員限定。gate は applyAutoShift_ 側） */
+function handleApplyAutoShift_(who, body) {
+  return applyAutoShift_(who, body);
+}
+
+/** POST { action:'undoAutoShift', batchId }（管理員限定。gate は undoAutoShift_ 側） */
+function handleUndoAutoShift_(who, body) {
+  return undoAutoShift_(who, body);
 }

@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-11-28 auto-shift-step1';
+const CODE_VERSION = '2026-11-28 auto-shift-step6';
 
 /* ============================================================
  * Script Properties
@@ -3784,6 +3784,8 @@ function doPost(e) {
     if (action === 'setReminderConfig') return handleSetReminderConfig_(who, body);
     if (action === 'sendReminderTest') return handleSendReminderTest_(who, body);
     if (action === 'setAutoShiftConfig') return handleSetAutoShiftConfig_(who, body);
+    if (action === 'applyAutoShift') return handleApplyAutoShift_(who, body);
+    if (action === 'undoAutoShift') return handleUndoAutoShift_(who, body);
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {

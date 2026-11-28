@@ -306,8 +306,162 @@ function validateAutoShiftWeightsPatch_(raw) {
 }
 
 /* ------------------------------------------------------------
+ * 希望採用率（公平性の軸）
+ * ------------------------------------------------------------
+ * 採用率(人) = Σ確定した時數 / Σ希望として出した時數（直近8週・排休と空白は除外）。
+ *
+ * データ源は2系統：
+ *  - `自動排班紀錄` に該当日付+姓名の行があれば、そちらを唯一の正解として使う
+ *    （自動排班の適用が元のセル文字を上書きしてしまうため、紀錄にしか
+ *    「当時の希望」が残っていない）。
+ *  - 紀錄が無い日付は、今のセルから推定する——今の運用では店長は希望の文字を
+ *    そのままにして色だけ塗るので、セル文字＝希望、色あり＝採用、白＝不採用
+ *    で読める（parseShiftCell_ / cellColorStatus_ を再利用）。
+ *
+ * 「排休と空白は除外」は**希望そのもの**が排休／空白（解析できない）だった
+ * 日を指す。希望が時間帯で、結果が排休（確定が灰色）だった日は「希望が通ら
+ * なかった」のでむしろ分子を 0 にして数える（それが公平性指標の本体）。
+ *
+ * その週のどのセルにも色が無ければ「まだ確定作業をしていない週」として
+ * 丸ごと除外する（紀錄の有無ではなく、今のセル色で判定——undoAutoShift で
+ * 色が戻された週も「未確定」として扱われるべきため）。
+ * ---------------------------------------------------------- */
+
+const AUTO_SHIFT_FAIRNESS_WEEKS = 8;
+
+/** 週の月曜日（ISO週）。getDay() は 0=日なので日曜だけ特別扱いする */
+function isoMonday_(d) {
+  const day = d.getDay();
+  const diff = (day === 0) ? -6 : (1 - day);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff);
+}
+
+function addDays_(d, n) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n); }
+
+function isoDateStr_(d) {
+  return d.getFullYear() + '-' + pad2_(d.getMonth() + 1) + '-' + pad2_(d.getDate());
+}
+
+/** 直近8週（現在進行中の今週は含まない）。[0]が直前の週、[7]が8週前 */
+function autoShiftFairnessWeeks_(now) {
+  const thisMonday = isoMonday_(now || new Date());
+  const weeks = [];
+  for (let k = 1; k <= AUTO_SHIFT_FAIRNESS_WEEKS; k++) {
+    const monday = addDays_(thisMonday, -7 * k);
+    const dates = [];
+    for (let i = 0; i < 7; i++) dates.push(isoDateStr_(addDays_(monday, i)));
+    weeks.push(dates);
+  }
+  return weeks;
+}
+
+/**
+ * dates（同じ週の7日）ぶんのセルを分頁ごとにまとめて読む
+ * （confirmedWeekData_ と同じ「分頁ごとにバッチで読む」作り）。
+ * 戻り値：{ hasAnyColor, byDateName: { 'date|姓名': {status, cellText} } }
+ */
+function autoShiftReadWeekCells_(dates) {
+  const byDateName = {};
+  let hasAnyColor = false;
+
+  const bySheet = {};
+  dates.forEach(function (dateStr) {
+    const loc = locateDate_(dateStr);
+    if (!loc) return;
+    const key = loc.sheet.getName();
+    if (!bySheet[key]) bySheet[key] = { sheet: loc.sheet, items: [] };
+    bySheet[key].items.push({ dateStr: dateStr, col: loc.col });
+  });
+
+  Object.keys(bySheet).forEach(function (key) {
+    const sheet = bySheet[key].sheet;
+    const items = bySheet[key].items;
+    const people = getRoster_(sheet);
+    if (!people.length) return;
+
+    const cols = items.map(function (it) { return it.col; });
+    const minCol = Math.min.apply(null, cols);
+    const maxCol = Math.max.apply(null, cols);
+    const range = sheet.getRange(STAFF_START_ROW, minCol, people.length, maxCol - minCol + 1);
+    const values = range.getDisplayValues();
+    const colors = range.getBackgrounds();
+
+    people.forEach(function (person, i) {
+      items.forEach(function (it) {
+        const c = it.col - minCol;
+        const status = cellColorStatus_(colors[i][c]);
+        if (status) hasAnyColor = true;
+        byDateName[it.dateStr + '|' + person.name] = { status: status, cellText: values[i][c] };
+      });
+    });
+  });
+
+  return { hasAnyColor: hasAnyColor, byDateName: byDateName };
+}
+
+/** `自動排班紀錄` を { 'date|姓名': {wishText, appliedText} } の索引にする（後の行ほど新しい記録） */
+function readAutoShiftLogByDateName_() {
+  const sh = autoShiftLogSheet_(false);
+  const map = {};
+  if (!sh || sh.getLastRow() < 3) return map;
+  const rows = sh.getRange(3, 1, sh.getLastRow() - 2, AUTO_SHIFT_LOG_HEADER.length).getDisplayValues();
+  rows.forEach(function (r) {
+    const date = String(r[2] || '').trim();
+    const name = String(r[3] || '').trim();
+    if (!date || !name) return;
+    map[date + '|' + name] = { appliedText: String(r[6] || ''), wishText: String(r[7] || '') };
+  });
+  return map;
+}
+
+/** [{name, wishMinutes, confirmedMinutes, rate}]（rate は 0-100、希望が無い人は null） */
+function autoShiftFairnessStats_() {
+  const logMap = readAutoShiftLogByDateName_();
+  const totals = {};
+
+  autoShiftFairnessWeeks_().forEach(function (dates) {
+    const week = autoShiftReadWeekCells_(dates);
+    if (!week.hasAnyColor) return; // まだ確定作業をしていない週は丸ごと除外
+
+    Object.keys(week.byDateName).forEach(function (dateName) {
+      const cell = week.byDateName[dateName];
+      const name = dateName.slice(dateName.indexOf('|') + 1);
+      const logHit = logMap[dateName];
+      const wishText = logHit ? logHit.wishText : cell.cellText;
+
+      const wishShift = parseShiftCell_(wishText);
+      if (!wishShift || wishShift.off) return; // 希望そのものが排休／空白なら除外
+      const wishMin = shiftMinutes_(wishShift);
+      if (wishMin <= 0) return;
+
+      let confirmedMin = 0;
+      if (cell.status === 'confirmed') {
+        const appliedText = logHit ? logHit.appliedText : cell.cellText;
+        const appliedShift = parseShiftCell_(appliedText);
+        confirmedMin = (appliedShift && !appliedShift.off) ? shiftMinutes_(appliedShift) : 0;
+      }
+      // status === 'off'（希望が通らず排休で確定）／''（未確定）は confirmedMin = 0 のまま
+
+      if (!totals[name]) totals[name] = { wishMinutes: 0, confirmedMinutes: 0 };
+      totals[name].wishMinutes += wishMin;
+      totals[name].confirmedMinutes += confirmedMin;
+    });
+  });
+
+  return Object.keys(totals).sort().map(function (name) {
+    const t = totals[name];
+    return {
+      name: name,
+      wishMinutes: t.wishMinutes,
+      confirmedMinutes: t.confirmedMinutes,
+      rate: t.wishMinutes > 0 ? round1_(100 * t.confirmedMinutes / t.wishMinutes) : null,
+    };
+  });
+}
+
+/* ------------------------------------------------------------
  * getAutoShiftConfig / setAutoShiftConfig（純データ関数。jsonOut_ で
- * 包むのは handle* 側。STEP2 で fairness[]、STEP6 で lastBatch を追加する）
+ * 包むのは handle* 側。STEP6 で lastBatch を追加する）
  * ---------------------------------------------------------- */
 
 function getAutoShiftConfig_() {
@@ -321,6 +475,7 @@ function getAutoShiftConfig_() {
     staff: readAutoShiftStaff_(),
     pairs: readAutoShiftPairs_(),
     weights: readAutoShiftWeights_(),
+    fairness: autoShiftFairnessStats_(),
   };
 }
 

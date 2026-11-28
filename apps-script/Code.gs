@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-11-13 pay-sim-settings';
+const CODE_VERSION = '2026-11-28 auto-shift-step1';
 
 /* ============================================================
  * Script Properties
@@ -2733,6 +2733,7 @@ function doGet(e) {
     if (action === 'getAdminRoster') return handleGetAdminRoster_(who);
     if (action === 'getReminderConfig') return handleGetReminderConfig_(who);
     if (action === 'startLineLink') return handleStartLineLink_(who, p);
+    if (action === 'getAutoShiftConfig') return handleGetAutoShiftConfig_(who);
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
@@ -3782,6 +3783,7 @@ function doPost(e) {
     if (action === 'unlinkAdminNotify') return handleUnlinkAdminNotify_(who);
     if (action === 'setReminderConfig') return handleSetReminderConfig_(who, body);
     if (action === 'sendReminderTest') return handleSendReminderTest_(who, body);
+    if (action === 'setAutoShiftConfig') return handleSetAutoShiftConfig_(who, body);
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {

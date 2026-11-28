@@ -671,11 +671,54 @@
     return { start: '10:30', end: '15:30' };
   }
 
-  /** 手直し後、その日の不足だけ数え直して state.autoShiftDraft.shortages を入れ替える */
+  /**
+   * date（'YYYY-MM-DD'）の朝イチの時段：state.autoShift.needs をその曜日で
+   * 絞って開始時刻が最も早いもの。その曜日に時段が無ければ null。
+   * cycleOpener・updateDraftTime・recomputeDraftShortagesForDate で
+   * 同じ「朝イチの時段」の定義を共有するための一本化。
+   */
+  function morningSlotForDate(date) {
+    const weekday = isoWeekdayOfDate(dateObjFor(date));
+    const needsForDay = (state.autoShift.needs || [])
+      .filter(function (n) { return n.weekday === weekday; })
+      .slice()
+      .sort(function (a, b) { return a.start.localeCompare(b.start); });
+    return needsForDay.length ? needsForDay[0] : null;
+  }
+
+  /** cell（割り当てブロック）が slot（朝イチの時段）にかかっているか */
+  function blockCoversSlot(cell, slot) {
+    return !!(slot && cell && !cell.off && cell.start && cell.end &&
+      cell.start < slot.end && slot.start < cell.end);
+  }
+
+  /**
+   * 手直し後、その日の不足だけ数え直して state.autoShiftDraft.shortages を
+   * 入れ替える。AutoShift.recomputeShortagesForDate は人数の過不足しか見ない
+   * （openerMissing は buildDraft の初回ソルブでしか付かない）ので、ここで
+   * 毎回「今その日、朝イチの時段を覆うブロックに opener:true の人がいるか」
+   * を別途チェックし、いなければ openerMissing の警告を足す。
+   */
   function recomputeDraftShortagesForDate(date) {
     const draft = state.autoShiftDraft;
     if (!draft) return;
-    const fresh = AutoShift.recomputeShortagesForDate(date, draft.assign[date] || {}, state.autoShift.needs);
+    const dayAssign = draft.assign[date] || {};
+    const fresh = AutoShift.recomputeShortagesForDate(date, dayAssign, state.autoShift.needs);
+
+    const morning = morningSlotForDate(date);
+    if (morning) {
+      const hasOpener = Object.keys(dayAssign).some(function (n) {
+        const cell = dayAssign[n];
+        return cell && cell.opener && blockCoversSlot(cell, morning);
+      });
+      if (!hasOpener) {
+        fresh.push({
+          date: date, from: morning.start, to: morning.end,
+          need: morning.minCount, have: 0, openerMissing: true,
+        });
+      }
+    }
+
     draft.shortages = draft.shortages.filter(function (s) { return s.date !== date; }).concat(fresh);
   }
 
@@ -684,6 +727,7 @@
     const cell = draft && draft.assign[date] && draft.assign[date][name];
     if (!cell || cell.off) return;
     cell[field] = value;
+    if (cell.opener && !blockCoversSlot(cell, morningSlotForDate(date))) cell.opener = false;
     recomputeDraftShortagesForDate(date);
     renderAutoShiftDraft();
     renderAutoShiftShortages();
@@ -717,20 +761,12 @@
     const dayAssign = draft && draft.assign[date];
     if (!dayAssign) return;
 
-    const weekday = isoWeekdayOfDate(dateObjFor(date));
-    const needsForDay = (state.autoShift.needs || [])
-      .filter(function (n) { return n.weekday === weekday; })
-      .slice()
-      .sort(function (a, b) { return a.start.localeCompare(b.start); });
-    if (!needsForDay.length) return;
-    const morning = needsForDay[0];
+    const morning = morningSlotForDate(date);
+    if (!morning) return;
 
     const eligible = state.roster
       .map(function (p) { return p.name; })
-      .filter(function (n) {
-        const a = dayAssign[n];
-        return a && !a.off && a.start && a.end && a.start < morning.end && morning.start < a.end;
-      });
+      .filter(function (n) { return blockCoversSlot(dayAssign[n], morning); });
 
     Object.keys(dayAssign).forEach(function (n) {
       if (dayAssign[n] && dayAssign[n].opener) dayAssign[n].opener = false;

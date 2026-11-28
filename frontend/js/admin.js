@@ -17,6 +17,8 @@
     loading: false,
     signingIn: false,  // 登入流程進行中（避免重複觸發）
     sheetUrl: '',      // 試算表への直リンク（管理員限定で後端から届く）
+    autoShift: { needs: [], staff: [], pairs: [], weights: null, fairness: [] },
+    autoShiftDraft: null,   // buildDraft の結果（草案生成後にセット）
   };
 
   /* ---------------- helpers ---------------- */
@@ -541,9 +543,10 @@
   async function loadAutoShiftConfig() {
     if (isDemoMode) {
       $('autoShiftStatus').textContent = '示範模式';
-      renderAutoShiftNeeds([]);
-      renderAutoShiftStaff([]);
-      renderAutoShiftPairs([]);
+      state.autoShift = { needs: DEMO_AUTO_SHIFT_NEEDS, staff: [], pairs: [], weights: null, fairness: [] };
+      renderAutoShiftNeeds(state.autoShift.needs);
+      renderAutoShiftStaff(state.autoShift.staff);
+      renderAutoShiftPairs(state.autoShift.pairs);
       setAutoShiftConfigMsg('warn', '示範模式無法讀取／儲存設定。');
       $('autoShiftSaveConfig').disabled = true;
       return;
@@ -560,6 +563,7 @@
       return;
     }
     $('autoShiftStatus').textContent = '';
+    state.autoShift = res;
     renderAutoShiftNeeds(res.needs || []);
     renderAutoShiftStaff(res.staff || []);
     renderAutoShiftPairs(res.pairs || []);
@@ -584,6 +588,7 @@
       setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error));
       return;
     }
+    state.autoShift = res;
     renderAutoShiftNeeds(res.needs || []);
     renderAutoShiftStaff(res.staff || []);
     renderAutoShiftPairs(res.pairs || []);

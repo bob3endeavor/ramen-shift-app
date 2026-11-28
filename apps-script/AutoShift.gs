@@ -700,9 +700,12 @@ function applyAutoShift_(who, body) {
     if (logRows.length) {
       const logSheet = autoShiftLogSheet_(true);
       logSheet.getRange(logSheet.getLastRow() + 1, 1, logRows.length, AUTO_SHIFT_LOG_HEADER.length).setValues(logRows);
-    }
 
-    props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
+      // この套用が実際に1件以上のセルに触れた時だけ、lastBatch を更新する。
+      // 空の套用（どの日付も誰も触っていない）で上書きすると、直前の本当の
+      // バッチの復原情報が消え、復原ボタンが使えなくなってしまう。
+      props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
+    }
   } finally {
     lock.releaseLock();
   }

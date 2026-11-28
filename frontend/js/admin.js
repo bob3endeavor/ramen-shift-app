@@ -215,6 +215,9 @@
 
     // 班表より後でよい（失敗しても班表の表示は生かしたい）
     await loadReminder();
+
+    // AI 自動排班の設定は員工名單（state.roster）が要るので、さらに後でよい
+    await loadAutoShiftConfig();
   }
 
   async function loadRoster() {
@@ -372,6 +375,220 @@
       </div>`;
     }).join('');
   }
+
+  /* ============================================================
+   * AI 自動排班：設定（曜日×時段の必要人數／個人設定／搭配）
+   * ------------------------------------------------------------
+   * 草案生成・套用・復原は STEP5/STEP6 で追加する。ここでは
+   * getAutoShiftConfig / setAutoShiftConfig の往復だけを持つ。
+   * 行の編集は DOM 直書き（入力要素を直接読み書き）。保存時に tbody の
+   * 各 <tr> から値を集めて1本の setAutoShiftConfig で送る。
+   * ========================================================== */
+
+  const AS_WEEKDAY_OPTIONS = [
+    { v: 1, label: '一' }, { v: 2, label: '二' }, { v: 3, label: '三' }, { v: 4, label: '四' },
+    { v: 5, label: '五' }, { v: 6, label: '六' }, { v: 7, label: '日' },
+  ];
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function setAutoShiftConfigMsg(kind, text) {
+    const el = $('autoShiftConfigMsg');
+    el.className = 'remind-msg' + (kind ? ' ' + kind : '');
+    el.textContent = text || '';
+  }
+
+  function asNeedsRow(data) {
+    data = Object.assign({ weekday: 1, start: '10:30', end: '15:30', minCount: 1, idealCount: 1, seniorCount: 0, note: '' }, data || {});
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td><select class="as-weekday">${AS_WEEKDAY_OPTIONS.map(function (o) {
+        return `<option value="${o.v}"${o.v === data.weekday ? ' selected' : ''}>${o.label}</option>`;
+      }).join('')}</select></td>` +
+      `<td><input type="time" class="as-start" value="${escapeHtml(data.start)}"></td>` +
+      `<td><input type="time" class="as-end" value="${escapeHtml(data.end)}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-min" value="${data.minCount}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-ideal" value="${data.idealCount}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-senior" value="${data.seniorCount}"></td>` +
+      `<td><input type="text" class="as-note" maxlength="40" value="${escapeHtml(data.note)}"></td>` +
+      `<td><button type="button" class="as-del">✕</button></td>`;
+    tr.querySelector('.as-del').onclick = function () { tr.remove(); };
+    return tr;
+  }
+
+  function currentAutoShiftStaffNames() {
+    const body = $('asStaffBody');
+    if (!body) return [];
+    return [...body.querySelectorAll('.as-name')].map(function (el) { return el.value.trim(); }).filter(Boolean);
+  }
+
+  function asStaffRow(data) {
+    data = Object.assign({
+      name: '', skill: 1, weeklyMaxHours: 32, weeklyGoalHours: 0,
+      dayMinHours: 4, dayMaxHours: 8, continuityMax: 5, enabled: true,
+    }, data || {});
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td><input type="text" class="as-name" maxlength="20" value="${escapeHtml(data.name)}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-skill" value="${data.skill}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-wmax" value="${data.weeklyMaxHours}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-wgoal" value="${data.weeklyGoalHours}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-dmin" value="${data.dayMinHours}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-dmax" value="${data.dayMaxHours}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-cont" value="${data.continuityMax}"></td>` +
+      `<td><input type="checkbox" class="as-enabled"${data.enabled ? ' checked' : ''}></td>` +
+      `<td><button type="button" class="as-del">✕</button></td>`;
+    tr.querySelector('.as-del').onclick = function () { tr.remove(); };
+    return tr;
+  }
+
+  function asPairsRow(data) {
+    data = Object.assign({ nameA: '', nameB: '', type: '優先', weight: 1 }, data || {});
+    const names = currentAutoShiftStaffNames();
+    function opts(selected) {
+      const list = names.indexOf(selected) === -1 && selected ? names.concat([selected]) : names;
+      return list.map(function (n) {
+        return `<option value="${escapeHtml(n)}"${n === selected ? ' selected' : ''}>${escapeHtml(n)}</option>`;
+      }).join('');
+    }
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td><select class="as-pa">${opts(data.nameA)}</select></td>` +
+      `<td><select class="as-pb">${opts(data.nameB)}</select></td>` +
+      `<td><select class="as-ptype">
+        <option value="優先"${data.type === '優先' ? ' selected' : ''}>優先</option>
+        <option value="避免"${data.type === '避免' ? ' selected' : ''}>避免</option>
+      </select></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-pw" value="${data.weight}"></td>` +
+      `<td><button type="button" class="as-del">✕</button></td>`;
+    tr.querySelector('.as-del').onclick = function () { tr.remove(); };
+    return tr;
+  }
+
+  function renderAutoShiftNeeds(rows) {
+    const body = $('asNeedsBody');
+    body.innerHTML = '';
+    rows.slice()
+      .sort(function (a, b) { return a.weekday - b.weekday || a.start.localeCompare(b.start); })
+      .forEach(function (r) { body.appendChild(asNeedsRow(r)); });
+  }
+
+  /** 現在のロスター名でまだ設定が無い人を既定値で足しておく（初回セットアップを楽にするため） */
+  function renderAutoShiftStaff(rows) {
+    const body = $('asStaffBody');
+    body.innerHTML = '';
+    const known = {};
+    rows.forEach(function (r) { known[r.name] = true; });
+    const merged = rows.slice();
+    state.roster.forEach(function (p) { if (!known[p.name]) merged.push({ name: p.name }); });
+    merged.forEach(function (r) { body.appendChild(asStaffRow(r)); });
+  }
+
+  function renderAutoShiftPairs(rows) {
+    const body = $('asPairsBody');
+    body.innerHTML = '';
+    rows.forEach(function (r) { body.appendChild(asPairsRow(r)); });
+  }
+
+  $('asNeedsAddBtn').onclick = function () { $('asNeedsBody').appendChild(asNeedsRow()); };
+  $('asStaffAddBtn').onclick = function () { $('asStaffBody').appendChild(asStaffRow()); };
+  $('asPairsAddBtn').onclick = function () { $('asPairsBody').appendChild(asPairsRow()); };
+
+  function readAutoShiftNeedsFromDom() {
+    return [...$('asNeedsBody').rows].map(function (tr) {
+      return {
+        weekday: Number(tr.querySelector('.as-weekday').value),
+        start: tr.querySelector('.as-start').value,
+        end: tr.querySelector('.as-end').value,
+        minCount: Number(tr.querySelector('.as-min').value),
+        idealCount: Number(tr.querySelector('.as-ideal').value),
+        seniorCount: Number(tr.querySelector('.as-senior').value),
+        note: tr.querySelector('.as-note').value.trim(),
+      };
+    });
+  }
+
+  function readAutoShiftStaffFromDom() {
+    return [...$('asStaffBody').rows].map(function (tr) {
+      return {
+        name: tr.querySelector('.as-name').value.trim(),
+        skill: Number(tr.querySelector('.as-skill').value),
+        weeklyMaxHours: Number(tr.querySelector('.as-wmax').value),
+        weeklyGoalHours: Number(tr.querySelector('.as-wgoal').value),
+        dayMinHours: Number(tr.querySelector('.as-dmin').value),
+        dayMaxHours: Number(tr.querySelector('.as-dmax').value),
+        continuityMax: Number(tr.querySelector('.as-cont').value),
+        enabled: tr.querySelector('.as-enabled').checked,
+      };
+    }).filter(function (r) { return r.name; });
+  }
+
+  function readAutoShiftPairsFromDom() {
+    return [...$('asPairsBody').rows].map(function (tr) {
+      return {
+        nameA: tr.querySelector('.as-pa').value,
+        nameB: tr.querySelector('.as-pb').value,
+        type: tr.querySelector('.as-ptype').value,
+        weight: Number(tr.querySelector('.as-pw').value),
+      };
+    }).filter(function (r) { return r.nameA && r.nameB && r.nameA !== r.nameB; });
+  }
+
+  async function loadAutoShiftConfig() {
+    if (isDemoMode) {
+      $('autoShiftStatus').textContent = '示範模式';
+      renderAutoShiftNeeds([]);
+      renderAutoShiftStaff([]);
+      renderAutoShiftPairs([]);
+      setAutoShiftConfigMsg('warn', '示範模式無法讀取／儲存設定。');
+      $('autoShiftSaveConfig').disabled = true;
+      return;
+    }
+
+    $('autoShiftStatus').textContent = '讀取中…';
+    const res = await Auth.get('getAutoShiftConfig');
+    if (!res.ok) {
+      $('autoShiftStatus').textContent = res.error === 'unknown action' ? '後端尚未更新' : '讀取失敗';
+      setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error) +
+        (res.error === 'unknown action'
+          ? '（請把 apps-script/AutoShift.gs 一併貼進 Apps Script 並部署新版本）'
+          : ''));
+      return;
+    }
+    $('autoShiftStatus').textContent = '';
+    renderAutoShiftNeeds(res.needs || []);
+    renderAutoShiftStaff(res.staff || []);
+    renderAutoShiftPairs(res.pairs || []);
+  }
+
+  $('autoShiftSaveConfig').onclick = async function () {
+    if (isDemoMode) { setAutoShiftConfigMsg('warn', '示範模式無法儲存設定。'); return; }
+
+    const btn = $('autoShiftSaveConfig');
+    btn.disabled = true;
+    setAutoShiftConfigMsg('', '儲存中…');
+
+    const res = await Auth.post({
+      action: 'setAutoShiftConfig',
+      needs: readAutoShiftNeedsFromDom(),
+      staff: readAutoShiftStaffFromDom(),
+      pairs: readAutoShiftPairsFromDom(),
+    });
+    btn.disabled = false;
+
+    if (!res.ok) {
+      setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error));
+      return;
+    }
+    renderAutoShiftNeeds(res.needs || []);
+    renderAutoShiftStaff(res.staff || []);
+    renderAutoShiftPairs(res.pairs || []);
+    setAutoShiftConfigMsg('ok', '已儲存設定。');
+  };
 
   /* ============================================================
    * LINE 催繳提醒

@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { buildDraft } = require('../frontend/js/auto-shift.js');
+const { buildDraft, recomputeShortagesForDate } = require('../frontend/js/auto-shift.js');
 
 // 2026-11-09=一(Mon) .. 2026-11-15=日(Sun)（isoWeekday: 1=一...7=日）
 const MON = '2026-11-09';
@@ -204,4 +204,31 @@ test('開早担当：朝の時間帯に誰も入れられない日は openers[da
   });
   assert.equal(out.openers[MON], null);
   assert.equal(out.shortages.some((s) => s.date === MON && s.openerMissing === true), true);
+});
+
+// ---- recomputeShortagesForDate：店長が草案を手直しした後の不足の再計算（STEP5） ----
+
+test('recomputeShortagesForDate：手直し後の assign から不足を再計算する', () => {
+  const needs = [need(1, '10:30', '15:30', 2, 2)];
+  const dayAssign = { A: { start: '10:30', end: '15:30' } }; // 1人しかいない → 1人不足
+  const shortages = recomputeShortagesForDate(MON, dayAssign, needs);
+  assert.deepEqual(shortages, [{ date: MON, from: '10:30', to: '15:30', need: 2, have: 1 }]);
+});
+
+test('recomputeShortagesForDate：人數を満たしていれば不足は出ない', () => {
+  const needs = [need(1, '10:30', '15:30', 1, 1)];
+  const dayAssign = { A: { start: '10:30', end: '15:30' } };
+  assert.deepEqual(recomputeShortagesForDate(MON, dayAssign, needs), []);
+});
+
+test('recomputeShortagesForDate：排休・空は数えない', () => {
+  const needs = [need(1, '10:30', '15:30', 1, 1)];
+  const dayAssign = { A: { off: true } };
+  assert.deepEqual(recomputeShortagesForDate(MON, dayAssign, needs), [
+    { date: MON, from: '10:30', to: '15:30', need: 1, have: 0 },
+  ]);
+});
+
+test('recomputeShortagesForDate：その曜日の設定が無ければ空配列', () => {
+  assert.deepEqual(recomputeShortagesForDate(MON, {}, []), []);
 });

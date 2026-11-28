@@ -378,7 +378,67 @@
     return { assign: assign, openers: openers, shortages: shortages, stats: { perPerson: perPerson, shopMinutes: shopMinutes } };
   }
 
-  const api = { buildDraft: buildDraft };
+  /**
+   * 店長が草案を手直しした後、1日ぶんの不足だけを再計算する（STEP5）。
+   * ソルバーを再実行すると手直しが希望からの再解決で消えてしまうため、
+   * 与えられた assign（手直し後の内容）に対してカバレッジを数え直すだけの
+   * 純関数にしてある。buildDraft 内の「不足」集計と同じ考え方。
+   * 戻り値は buildDraft の shortages と同じ形（date 込み）。
+   */
+  function recomputeShortagesForDate(dateStr, dayAssign, needs) {
+    const weekday = isoWeekday(dateStr);
+    const needsForDay = (needs || [])
+      .filter(function (n) { return n.weekday === weekday; })
+      .slice()
+      .sort(function (a, b) { return toMin(a.start) - toMin(b.start); });
+    if (!needsForDay.length) return [];
+
+    const dayStart = Math.min.apply(null, needsForDay.map(function (n) { return toMin(n.start); }));
+    const dayEnd = Math.max.apply(null, needsForDay.map(function (n) { return toMin(n.end); }));
+    const nTicks = Math.round((dayEnd - dayStart) / TICK_MIN);
+
+    const requiredMin = [];
+    for (let i = 0; i < nTicks; i++) {
+      const t = dayStart + i * TICK_MIN;
+      const slot = needsForDay.find(function (n) { return toMin(n.start) <= t && t < toMin(n.end); });
+      requiredMin.push(slot ? slot.minCount : 0);
+    }
+
+    const coverage = new Array(nTicks).fill(0);
+    Object.keys(dayAssign || {}).forEach(function (name) {
+      const a = dayAssign[name];
+      if (!a || a.off || !a.start || !a.end) return;
+      const lo = clamp(Math.round((toMin(a.start) - dayStart) / TICK_MIN), 0, nTicks);
+      const hi = clamp(Math.round((toMin(a.end) - dayStart) / TICK_MIN), 0, nTicks);
+      for (let t = lo; t < hi; t++) coverage[t]++;
+    });
+
+    const out = [];
+    let run = null;
+    for (let i = 0; i < nTicks; i++) {
+      const needVal = requiredMin[i];
+      const have = coverage[i];
+      if (needVal - have > 0) {
+        if (run && run.need === needVal && run.have === have) {
+          run.hiTick = i + 1;
+        } else {
+          if (run) out.push(finishRun(run));
+          run = { loTick: i, hiTick: i + 1, need: needVal, have: have };
+        }
+      } else if (run) {
+        out.push(finishRun(run));
+        run = null;
+      }
+    }
+    if (run) out.push(finishRun(run));
+
+    function finishRun(r) {
+      return { date: dateStr, from: toHHMM(dayStart + r.loTick * TICK_MIN), to: toHHMM(dayStart + r.hiTick * TICK_MIN), need: r.need, have: r.have };
+    }
+    return out;
+  }
+
+  const api = { buildDraft: buildDraft, recomputeShortagesForDate: recomputeShortagesForDate };
 
   if (typeof module !== 'undefined') {
     module.exports = api;

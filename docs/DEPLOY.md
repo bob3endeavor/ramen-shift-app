@@ -182,6 +182,11 @@
 
 8. 部署完成會拿到一個 Web App 網址，複製起來。
 
+   > 做到這裡，排班、LINE 催繳提醒等既有功能都可以動。想用「AI 自動排班」
+   > 的話，`Code.gs` 旁邊還要貼一份 `apps-script/AutoShift.gs`——詳見下面
+   > 的 B-3（AutoShift.gs 的 4 個設定分頁會在第一次打開管理頁的「03 AI
+   > 自動排班」時自己建立，不需要另外執行建置函式）。
+
 ### B-2. 填入前端設定
 
 把 A、B 拿到的三個值填進 `frontend/js/config.js`：
@@ -194,12 +199,26 @@ const CONFIG = {
 };
 ```
 
-### B-3. 改完 Code.gs 之後：手動貼回 Apps Script
+### B-3. 改完 Code.gs / AutoShift.gs 之後：手動貼回 Apps Script
 
-**本專案不使用 clasp**，`apps-script/Code.gs` 改完之後要自己貼回去：
+**本專案不使用 clasp**，`apps-script/Code.gs` 跟 `apps-script/AutoShift.gs`
+改完之後要自己貼回去。後端現在是**兩個檔案**（`Code.gs` 負責路由與大部分
+功能，`AutoShift.gs` 是 AI 自動排班用的新檔案），貼的步驟也變成兩份：
 
-1. 在 VS Code 打開 `apps-script/Code.gs`，`Ctrl+A` → `Ctrl+C`
-2. Apps Script 編輯器裡 `Ctrl+A` → `Ctrl+V` → `Ctrl+S`
+**只有第一次**（Apps Script 編輯器裡原本沒有 `AutoShift` 這個檔案時）要先
+建立檔案：
+
+0. Apps Script 編輯器左側「檔案」旁邊的 **＋ > 指令碼**，取名 `AutoShift`
+   （`.gs` 副檔名是自動加的，不用自己打）。
+
+之後每次改 `Code.gs` 或 `AutoShift.gs`（**哪一個改了都一樣**）：
+
+1. 在 VS Code 打開 `apps-script/Code.gs`，`Ctrl+A` → `Ctrl+C`，貼到 Apps
+   Script 編輯器的 `Code` 檔案，`Ctrl+A` → `Ctrl+V` → `Ctrl+S`
+2. 同樣把 `apps-script/AutoShift.gs` 整份貼到 `AutoShift` 檔案
+   （即使這次只改了其中一個檔案，**兩個都貼一次**比較安全——兩個檔案互相
+   呼叫對方的函式，只貼一半、另一半是舊版的話，會在執行到新函式名稱時
+   找不到函式而整支壞掉）
 3. **「部署 > 管理部署作業」→ 既有部署的鉛筆（編輯）→ 版本選「新版本」→ 部署**
 
    ⚠ **只按 `Ctrl+S` 是不夠的。** Web App 的 `/exec` 網址是綁在
@@ -219,7 +238,8 @@ const CONFIG = {
 
 > ⚠ **前端與後端會不同步。** 前端 push 到 GitHub 就自動上線，但後端要手動
 > 貼上＋發版本。只更新其中一邊的話，新加的欄位對不上，可能出現
-> 「管理員變成沒有權限」這類症狀。**動到 `Code.gs` 就一定要做完 2 和 3。**
+> 「管理員變成沒有權限」這類症狀。**動到 `Code.gs` 或 `AutoShift.gs`
+> 就一定要做完上面 1、2（兩個檔案都貼）跟 3（發新版本）。**
 >
 > 怎麼確認後端真的更新了？挑一個「新版才有」的可見變化去看，
 > 例如管理頁全員班表底下的「在 Google 試算表開啟」綠色按鈕 ——
@@ -231,6 +251,7 @@ const CONFIG = {
 | --- | --- |
 | `frontend/` 底下任何檔案 | 不用（push 就上線） |
 | `apps-script/Code.gs` | **要** |
+| `apps-script/AutoShift.gs` | **要**（記得 `Code.gs` 也一起貼，見上面的說明） |
 | 管理員名單、API_TOKEN 等設定值 | 不用（改「指令碼屬性」即可） |
 | 員工名單（增減人員） | 不用（直接改試算表） |
 | LINE 提醒的星期／時段／開關 | 不用（在管理頁的「03 LINE 催繳提醒」改） |

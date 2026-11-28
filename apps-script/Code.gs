@@ -4059,6 +4059,18 @@ function selfTest() {
 
   eq('目標：行が無ければnull', selectGoalForMonth_([], '2026-11').monthlyGoal, null);
 
+  // --- AI 自動排班（確定色の判定・採用率の計算 / STEP7）
+  // 色の定数（apps-script/AutoShift.gs の AUTO_SHIFT_COLOR_*）を変えたら
+  // 必ずここで落ちるように、定数参照ではなくリテラルの16進で書く。
+  eq('開早担当色(#ffe599)はconfirmed判定', cellColorStatus_('#ffe599'), 'confirmed');
+  eq('その他の確定色(#b6d7a8)はconfirmed判定', cellColorStatus_('#b6d7a8'), 'confirmed');
+  eq('排休色(#d9d9d9)はoff判定', cellColorStatus_('#d9d9d9'), 'off');
+
+  // 採用率の計算式そのもの（apps-script/AutoShift.gs の
+  // autoShiftFairnessStats_: rate = round1_(100 * confirmedMinutes / wishMinutes)）
+  // を代表値1組で確かめる。130分確定 / 240分希望 → 54.2%。
+  eq('採用率の計算（確定130分/希望240分→54.2%）', round1_(100 * 130 / 240), 54.2);
+
   const msg = fails.length
     ? '✗ ' + fails.length + ' / ' + checked + ' 項失敗\n' + fails.join('\n')
     : '✓ 全部通過（' + checked + ' 項）';

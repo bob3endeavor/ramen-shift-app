@@ -243,13 +243,17 @@
     renderRoster();
   }
 
+  /** 週の範囲ラベル（週表のヘッダーと AI 自動排班の対象週表示で同じ文字列を使う） */
+  function weekRangeLabel() {
+    return `${fmtMD(state.days[0])}（一）〜 ${fmtMD(state.days[6])}（日）`;
+  }
+
   async function loadWeek() {
     if (state.loading) return;
     state.loading = true;
 
     state.days = buildDays(state.weekOffset);
-    $('weekLabel').textContent =
-      `${fmtMD(state.days[0])}（一）〜 ${fmtMD(state.days[6])}（日）`;
+    $('weekLabel').textContent = weekRangeLabel();
 
     if (isDemoMode) {
       state.data = {};
@@ -381,10 +385,11 @@
   /* ============================================================
    * AI 自動排班：設定（曜日×時段の必要人數／個人設定／搭配）
    * ------------------------------------------------------------
-   * 草案生成・套用・復原は STEP5/STEP6 で追加する。ここでは
+   * 套用・復原は STEP6 で追加する。ここでは
    * getAutoShiftConfig / setAutoShiftConfig の往復だけを持つ。
    * 行の編集は DOM 直書き（入力要素を直接読み書き）。保存時に tbody の
    * 各 <tr> から値を集めて1本の setAutoShiftConfig で送る。
+   * 草案の生成・手直し（STEP5）はこのブロックの最後にある。
    * ========================================================== */
 
   const AS_WEEKDAY_OPTIONS = [
@@ -593,6 +598,305 @@
     renderAutoShiftStaff(res.staff || []);
     renderAutoShiftPairs(res.pairs || []);
     setAutoShiftConfigMsg('ok', '已儲存設定。');
+  };
+
+  /* ------------------------------------------------------------
+   * AI 自動排班：草案の生成・手直し（STEP5）
+   * ソルバー（AutoShift.buildDraft / recomputeShortagesForDate）は
+   * frontend/js/auto-shift.js の純関数。state.data / state.roster から
+   * 希望を組み立てる以外、ここは新しい通信を一切増やさない。
+   * -------------------------------------------------------------- */
+
+  function setAutoShiftDraftMsg(kind, text) {
+    const el = $('autoShiftDraftMsg');
+    el.className = 'remind-msg' + (kind ? ' ' + kind : '');
+    el.textContent = text || '';
+  }
+
+  /**
+   * state.data（Auth.get('getWeek') / 示範模式で読み込んだ生テキスト）を
+   * ソルバーが要る { date: { 姓名: {off:true} | {start,end} } } の形に
+   * 組み立てる。ブランクのセルは一切入れない（書いていない人は候補に
+   * ならないのがソルバーの前提）。
+   */
+  function buildAutoShiftWishes() {
+    const wishes = {};
+    state.days.forEach(function (d) {
+      const date = ymd(d);
+      const dayData = state.data[date];
+      if (!dayData || dayData.__error) return;
+      const dayWishes = {};
+      state.roster.forEach(function (person) {
+        const parsed = parseServerValue(dayData[person.name]);
+        if (!parsed) return;
+        dayWishes[person.name] = parsed.off
+          ? { off: true }
+          : { start: parsed.start, end: parsed.end };
+      });
+      wishes[date] = dayWishes;
+    });
+    return wishes;
+  }
+
+  /** JS の Date#getDay()（0=日...6=土）をソルバーの 1(一)〜7(日) に合わせる */
+  function isoWeekdayOfDate(d) {
+    const w = d.getDay();
+    return w === 0 ? 7 : w;
+  }
+
+  /** date（'YYYY-MM-DD'）に対応する state.days の Date を探す */
+  function dateObjFor(dateStr) {
+    const hit = state.days.find(function (d) { return ymd(d) === dateStr; });
+    return hit || new Date(dateStr + 'T00:00:00');
+  }
+
+  /**
+   * 「休」→ブロックに切り替えるときの初期時刻。本人がその日に書いた希望が
+   * 時間指定ならそれを使う（通常は無いはず：休に切り替わっているのは元の
+   * 希望が排休だったときだけ）。無ければその曜日の必要人數の時段から、
+   * 開店〜閉店の範囲を拾う。どちらも無ければ設定画面の既定値と同じ値。
+   */
+  function seedTimesForFlip(date, name) {
+    const wishes = buildAutoShiftWishes();
+    const w = wishes[date] && wishes[date][name];
+    if (w && !w.off && w.start && w.end) return { start: w.start, end: w.end };
+
+    const weekday = isoWeekdayOfDate(dateObjFor(date));
+    const needsForDay = (state.autoShift.needs || []).filter(function (n) { return n.weekday === weekday; });
+    if (needsForDay.length) {
+      const starts = needsForDay.map(function (n) { return n.start; }).sort();
+      const ends = needsForDay.map(function (n) { return n.end; }).sort();
+      return { start: starts[0], end: ends[ends.length - 1] };
+    }
+    return { start: '10:30', end: '15:30' };
+  }
+
+  /** 手直し後、その日の不足だけ数え直して state.autoShiftDraft.shortages を入れ替える */
+  function recomputeDraftShortagesForDate(date) {
+    const draft = state.autoShiftDraft;
+    if (!draft) return;
+    const fresh = AutoShift.recomputeShortagesForDate(date, draft.assign[date] || {}, state.autoShift.needs);
+    draft.shortages = draft.shortages.filter(function (s) { return s.date !== date; }).concat(fresh);
+  }
+
+  function updateDraftTime(date, name, field, value) {
+    const draft = state.autoShiftDraft;
+    const cell = draft && draft.assign[date] && draft.assign[date][name];
+    if (!cell || cell.off) return;
+    cell[field] = value;
+    recomputeDraftShortagesForDate(date);
+    renderAutoShiftDraft();
+    renderAutoShiftShortages();
+  }
+
+  function toggleDraftOff(date, name) {
+    const draft = state.autoShiftDraft;
+    const dayAssign = draft && draft.assign[date];
+    const cell = dayAssign && dayAssign[name];
+    if (!cell) return; // na セル（ソルバーが触っていない）は切替対象にしない
+
+    if (cell.off) {
+      const seed = seedTimesForFlip(date, name);
+      dayAssign[name] = { start: seed.start, end: seed.end, opener: false, reasons: [] };
+    } else {
+      dayAssign[name] = { off: true };
+    }
+    recomputeDraftShortagesForDate(date);
+    renderAutoShiftDraft();
+    renderAutoShiftShortages();
+  }
+
+  /**
+   * 開早担当バッジをクリック：その日の朝イチの時段（state.autoShift.needs を
+   * その曜日で絞って開始時刻が最も早いもの）にかかっているブロックを持つ人の
+   * 中で、名簿順に次の人へ opener:true を回す（1周して元の人に戻ることもある）。
+   * 手直しで誰も朝イチにいなくなっていたら、何も立てずに抜ける。
+   */
+  function cycleOpener(date, name) {
+    const draft = state.autoShiftDraft;
+    const dayAssign = draft && draft.assign[date];
+    if (!dayAssign) return;
+
+    const weekday = isoWeekdayOfDate(dateObjFor(date));
+    const needsForDay = (state.autoShift.needs || [])
+      .filter(function (n) { return n.weekday === weekday; })
+      .slice()
+      .sort(function (a, b) { return a.start.localeCompare(b.start); });
+    if (!needsForDay.length) return;
+    const morning = needsForDay[0];
+
+    const eligible = state.roster
+      .map(function (p) { return p.name; })
+      .filter(function (n) {
+        const a = dayAssign[n];
+        return a && !a.off && a.start && a.end && a.start < morning.end && morning.start < a.end;
+      });
+
+    Object.keys(dayAssign).forEach(function (n) {
+      if (dayAssign[n] && dayAssign[n].opener) dayAssign[n].opener = false;
+    });
+
+    if (eligible.length) {
+      const currentIdx = eligible.indexOf(name);
+      const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % eligible.length;
+      dayAssign[eligible[nextIdx]].opener = true;
+    } // 回す相手がいない：誰も立てないまま抜ける
+
+    recomputeDraftShortagesForDate(date);
+  }
+
+  function renderAutoShiftDraft() {
+    const table = $('autoShiftDraftTable');
+    table.innerHTML = '';
+    const draft = state.autoShiftDraft;
+    if (!draft) return;
+
+    const thead = document.createElement('tr');
+    thead.innerHTML = `<th class="name-col">員工</th>` +
+      state.days.map(function (d) {
+        const w = d.getDay();
+        const cls = w === 6 ? 'sat' : (w === 0 ? 'sun' : '');
+        return `<th class="${cls}">${fmtMD(d)}<br><span class="th-dow">${DOW_ZH[w]}</span></th>`;
+      }).join('') +
+      `<th class="total-col">採用率</th>`;
+    table.appendChild(thead);
+
+    const statByName = {};
+    (draft.stats && draft.stats.perPerson || []).forEach(function (p) { statByName[p.name] = p; });
+
+    state.roster.forEach(function (person) {
+      const tr = document.createElement('tr');
+      const nameTd = document.createElement('td');
+      nameTd.className = 'name-col';
+      nameTd.textContent = person.name;
+      tr.appendChild(nameTd);
+
+      state.days.forEach(function (d) {
+        const date = ymd(d);
+        const dayAssign = draft.assign[date] || {};
+        const cell = dayAssign[person.name];
+        const td = document.createElement('td');
+
+        if (!cell) {
+          td.className = 'na';
+          td.textContent = '–';
+          tr.appendChild(td);
+          return;
+        }
+
+        if (cell.off) {
+          td.className = 'as-draft-cell';
+          const offBtn = document.createElement('button');
+          offBtn.type = 'button';
+          offBtn.className = 'as-draft-off';
+          offBtn.textContent = '休';
+          offBtn.onclick = function () { toggleDraftOff(date, person.name); };
+          td.appendChild(offBtn);
+          tr.appendChild(td);
+          return;
+        }
+
+        td.className = 'as-draft-cell';
+        if (cell.reasons && cell.reasons.length) td.title = cell.reasons.join(' / ');
+
+        const block = document.createElement('div');
+        block.className = 'as-draft-block';
+
+        if (cell.opener) {
+          const badge = document.createElement('span');
+          badge.className = 'as-opener-badge';
+          badge.textContent = '開';
+          badge.title = '開早擔當（點擊更換）';
+          badge.onclick = function () {
+            cycleOpener(date, person.name);
+            renderAutoShiftDraft();
+            renderAutoShiftShortages();
+          };
+          block.appendChild(badge);
+        }
+
+        const times = document.createElement('div');
+        times.className = 'as-draft-times';
+        const startInput = document.createElement('input');
+        startInput.type = 'time';
+        startInput.className = 'as-draft-time';
+        startInput.value = cell.start;
+        startInput.onchange = function (e) { updateDraftTime(date, person.name, 'start', e.target.value); };
+        const endInput = document.createElement('input');
+        endInput.type = 'time';
+        endInput.className = 'as-draft-time';
+        endInput.value = cell.end;
+        endInput.onchange = function (e) { updateDraftTime(date, person.name, 'end', e.target.value); };
+        times.appendChild(startInput);
+        times.appendChild(endInput);
+        block.appendChild(times);
+
+        const offBtn = document.createElement('button');
+        offBtn.type = 'button';
+        offBtn.className = 'as-draft-off';
+        offBtn.textContent = '休';
+        offBtn.onclick = function () { toggleDraftOff(date, person.name); };
+        block.appendChild(offBtn);
+
+        td.appendChild(block);
+        tr.appendChild(td);
+      });
+
+      const stat = statByName[person.name];
+      const rateTd = document.createElement('td');
+      rateTd.className = 'total-col';
+      const before = stat && typeof stat.rateBefore === 'number' ? stat.rateBefore + '%' : '—';
+      const after = stat && typeof stat.rateAfter === 'number' ? stat.rateAfter + '%' : '—';
+      rateTd.textContent = `${before} → ${after}`;
+      tr.appendChild(rateTd);
+
+      table.appendChild(tr);
+    });
+  }
+
+  function renderAutoShiftShortages() {
+    const box = $('autoShiftShortages');
+    const draft = state.autoShiftDraft;
+    const shortages = (draft && draft.shortages || []).slice().sort(function (a, b) {
+      return a.date.localeCompare(b.date) || a.from.localeCompare(b.from);
+    });
+
+    if (!shortages.length) {
+      box.innerHTML = '<p class="as-shortage-ok">✓ 目前沒有人力不足的時段</p>';
+      return;
+    }
+
+    box.innerHTML = shortages.map(function (s) {
+      const d = dateObjFor(s.date);
+      const label = `${fmtMD(d)}(${DOW_ZH[d.getDay()]})`;
+      const text = s.openerMissing
+        ? `⚠ ${label} 沒有人可以開早班`
+        : `⚠ ${label} ${s.from}-${s.to} ${s.need - s.have}人不足`;
+      return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
+    }).join('');
+  }
+
+  $('autoShiftGenerateBtn').onclick = function () {
+    if (!state.autoShift.needs || !state.autoShift.needs.length) {
+      setAutoShiftDraftMsg('warn', '⚠ 尚未設定「曜日 × 時段的必要人數」，請先在下方「設定」填好並儲存。');
+      return;
+    }
+
+    state.autoShiftDraft = AutoShift.buildDraft({
+      dates: state.days.map(ymd),
+      wishes: buildAutoShiftWishes(),
+      needs: state.autoShift.needs,
+      staff: state.autoShift.staff,
+      pairs: state.autoShift.pairs,
+      fairness: state.autoShift.fairness,
+      weights: state.autoShift.weights,
+    });
+
+    $('autoShiftTarget').textContent = weekRangeLabel();
+    setAutoShiftDraftMsg('', '');
+    $('autoShiftDraftArea').style.display = '';
+    renderAutoShiftDraft();
+    renderAutoShiftShortages();
   };
 
   /* ============================================================

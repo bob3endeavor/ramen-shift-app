@@ -17,6 +17,8 @@
     loading: false,
     signingIn: false,  // 登入流程進行中（避免重複觸發）
     sheetUrl: '',      // 試算表への直リンク（管理員限定で後端から届く）
+    autoShift: { needs: [], staff: [], pairs: [], weights: null, fairness: [] },
+    autoShiftDraft: null,   // buildDraft の結果（草案生成後にセット）
   };
 
   /* ---------------- helpers ---------------- */
@@ -215,6 +217,9 @@
 
     // 班表より後でよい（失敗しても班表の表示は生かしたい）
     await loadReminder();
+
+    // AI 自動排班の設定は員工名單（state.roster）が要るので、さらに後でよい
+    await loadAutoShiftConfig();
   }
 
   async function loadRoster() {
@@ -238,13 +243,24 @@
     renderRoster();
   }
 
+  /** 週の範囲ラベル（週表のヘッダーと AI 自動排班の対象週表示で同じ文字列を使う） */
+  function weekRangeLabel() {
+    return `${fmtMD(state.days[0])}（一）〜 ${fmtMD(state.days[6])}（日）`;
+  }
+
   async function loadWeek() {
     if (state.loading) return;
     state.loading = true;
 
     state.days = buildDays(state.weekOffset);
-    $('weekLabel').textContent =
-      `${fmtMD(state.days[0])}（一）〜 ${fmtMD(state.days[6])}（日）`;
+    $('weekLabel').textContent = weekRangeLabel();
+
+    // 表示する週が変わったら草案は捨てる。残しておくと、画面は新しい週の
+    // 日付で描き直されるのに、送る内容は古い週のまま——という取り違えが起きる。
+    const shown = state.days.map(ymd).join(',');
+    if (state.autoShiftDraft && (state.autoShiftDraft.dates || []).join(',') !== shown) {
+      discardAutoShiftDraft('⚠ 週を移動したので草案は破棄しました。');
+    }
 
     if (isDemoMode) {
       state.data = {};
@@ -372,6 +388,744 @@
       </div>`;
     }).join('');
   }
+
+  /* ============================================================
+   * AI 自動排班：設定（曜日×時段の必要人數／個人設定／搭配）
+   * ------------------------------------------------------------
+   * 套用・復原は STEP6 で追加する。ここでは
+   * getAutoShiftConfig / setAutoShiftConfig の往復だけを持つ。
+   * 行の編集は DOM 直書き（入力要素を直接読み書き）。保存時に tbody の
+   * 各 <tr> から値を集めて1本の setAutoShiftConfig で送る。
+   * 草案の生成・手直し（STEP5）はこのブロックの最後にある。
+   * ========================================================== */
+
+  const AS_WEEKDAY_OPTIONS = [
+    { v: 1, label: '一' }, { v: 2, label: '二' }, { v: 3, label: '三' }, { v: 4, label: '四' },
+    { v: 5, label: '五' }, { v: 6, label: '六' }, { v: 7, label: '日' },
+  ];
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function setAutoShiftConfigMsg(kind, text) {
+    const el = $('autoShiftConfigMsg');
+    el.className = 'remind-msg' + (kind ? ' ' + kind : '');
+    el.textContent = text || '';
+  }
+
+  function asNeedsRow(data) {
+    data = Object.assign({ weekday: 1, start: '10:30', end: '15:30', minCount: 1, idealCount: 1, seniorCount: 0, note: '' }, data || {});
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td><select class="as-weekday">${AS_WEEKDAY_OPTIONS.map(function (o) {
+        return `<option value="${o.v}"${o.v === data.weekday ? ' selected' : ''}>${o.label}</option>`;
+      }).join('')}</select></td>` +
+      `<td><input type="time" class="as-start" value="${escapeHtml(data.start)}"></td>` +
+      `<td><input type="time" class="as-end" value="${escapeHtml(data.end)}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-min" value="${data.minCount}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-ideal" value="${data.idealCount}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-senior" value="${data.seniorCount}"></td>` +
+      `<td><input type="text" class="as-note" maxlength="40" value="${escapeHtml(data.note)}"></td>` +
+      `<td><button type="button" class="as-del">✕</button></td>`;
+    tr.querySelector('.as-del').onclick = function () { tr.remove(); };
+    return tr;
+  }
+
+  function currentAutoShiftStaffNames() {
+    const body = $('asStaffBody');
+    if (!body) return [];
+    return [...body.querySelectorAll('.as-name')].map(function (el) { return el.value.trim(); }).filter(Boolean);
+  }
+
+  function asStaffRow(data) {
+    // 既定値はソルバー（auto-shift.js の DEFAULT_STAFF）と同じ値にする。
+    // 画面に出ている数字と、行が無い人にソルバーが使う数字が違うと、
+    // 「上限 32h と書いてあるのに 60h まで入る」ことになる。
+    data = Object.assign({ name: '', enabled: true }, AutoShift.DEFAULT_STAFF, data || {});
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td><input type="text" class="as-name" maxlength="20" value="${escapeHtml(data.name)}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-skill" value="${data.skill}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-wmax" value="${data.weeklyMaxHours}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-wgoal" value="${data.weeklyGoalHours}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-dmin" value="${data.dayMinHours}"></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-dmax" value="${data.dayMaxHours}"></td>` +
+      `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-cont" value="${data.continuityMax}"></td>` +
+      `<td><input type="checkbox" class="as-enabled"${data.enabled ? ' checked' : ''}></td>` +
+      `<td><button type="button" class="as-del">✕</button></td>`;
+    tr.querySelector('.as-del').onclick = function () { tr.remove(); };
+    return tr;
+  }
+
+  function asPairsRow(data) {
+    data = Object.assign({ nameA: '', nameB: '', type: '優先', weight: 1 }, data || {});
+    const names = currentAutoShiftStaffNames();
+    function opts(selected) {
+      const list = names.indexOf(selected) === -1 && selected ? names.concat([selected]) : names;
+      return list.map(function (n) {
+        return `<option value="${escapeHtml(n)}"${n === selected ? ' selected' : ''}>${escapeHtml(n)}</option>`;
+      }).join('');
+    }
+    const tr = document.createElement('tr');
+    tr.innerHTML =
+      `<td><select class="as-pa">${opts(data.nameA)}</select></td>` +
+      `<td><select class="as-pb">${opts(data.nameB)}</select></td>` +
+      `<td><select class="as-ptype">
+        <option value="優先"${data.type === '優先' ? ' selected' : ''}>優先</option>
+        <option value="避免"${data.type === '避免' ? ' selected' : ''}>避免</option>
+      </select></td>` +
+      `<td><input type="text" inputmode="decimal" class="as-pw" value="${data.weight}"></td>` +
+      `<td><button type="button" class="as-del">✕</button></td>`;
+    tr.querySelector('.as-del').onclick = function () { tr.remove(); };
+    return tr;
+  }
+
+  function renderAutoShiftNeeds(rows) {
+    const body = $('asNeedsBody');
+    body.innerHTML = '';
+    rows.slice()
+      .sort(function (a, b) { return a.weekday - b.weekday || a.start.localeCompare(b.start); })
+      .forEach(function (r) { body.appendChild(asNeedsRow(r)); });
+  }
+
+  /** 現在のロスター名でまだ設定が無い人を既定値で足しておく（初回セットアップを楽にするため） */
+  function renderAutoShiftStaff(rows) {
+    const body = $('asStaffBody');
+    body.innerHTML = '';
+    const known = {};
+    rows.forEach(function (r) { known[r.name] = true; });
+    const merged = rows.slice();
+    state.roster.forEach(function (p) { if (!known[p.name]) merged.push({ name: p.name }); });
+    merged.forEach(function (r) { body.appendChild(asStaffRow(r)); });
+  }
+
+  function renderAutoShiftPairs(rows) {
+    const body = $('asPairsBody');
+    body.innerHTML = '';
+    rows.forEach(function (r) { body.appendChild(asPairsRow(r)); });
+  }
+
+  $('asNeedsAddBtn').onclick = function () { $('asNeedsBody').appendChild(asNeedsRow()); };
+  $('asStaffAddBtn').onclick = function () { $('asStaffBody').appendChild(asStaffRow()); };
+  $('asPairsAddBtn').onclick = function () { $('asPairsBody').appendChild(asPairsRow()); };
+
+  function readAutoShiftNeedsFromDom() {
+    return [...$('asNeedsBody').rows].map(function (tr) {
+      return {
+        weekday: Number(tr.querySelector('.as-weekday').value),
+        start: tr.querySelector('.as-start').value,
+        end: tr.querySelector('.as-end').value,
+        minCount: Number(tr.querySelector('.as-min').value),
+        idealCount: Number(tr.querySelector('.as-ideal').value),
+        seniorCount: Number(tr.querySelector('.as-senior').value),
+        note: tr.querySelector('.as-note').value.trim(),
+      };
+    });
+  }
+
+  function readAutoShiftStaffFromDom() {
+    return [...$('asStaffBody').rows].map(function (tr) {
+      return {
+        name: tr.querySelector('.as-name').value.trim(),
+        skill: Number(tr.querySelector('.as-skill').value),
+        weeklyMaxHours: Number(tr.querySelector('.as-wmax').value),
+        weeklyGoalHours: Number(tr.querySelector('.as-wgoal').value),
+        dayMinHours: Number(tr.querySelector('.as-dmin').value),
+        dayMaxHours: Number(tr.querySelector('.as-dmax').value),
+        continuityMax: Number(tr.querySelector('.as-cont').value),
+        enabled: tr.querySelector('.as-enabled').checked,
+      };
+    }).filter(function (r) { return r.name; });
+  }
+
+  function readAutoShiftPairsFromDom() {
+    return [...$('asPairsBody').rows].map(function (tr) {
+      return {
+        nameA: tr.querySelector('.as-pa').value,
+        nameB: tr.querySelector('.as-pb').value,
+        type: tr.querySelector('.as-ptype').value,
+        weight: Number(tr.querySelector('.as-pw').value),
+      };
+    }).filter(function (r) { return r.nameA && r.nameB && r.nameA !== r.nameB; });
+  }
+
+  async function loadAutoShiftConfig() {
+    if (isDemoMode) {
+      $('autoShiftStatus').textContent = '示範模式';
+      state.autoShift = { needs: DEMO_AUTO_SHIFT_NEEDS, staff: [], pairs: [], weights: null, fairness: [] };
+      renderAutoShiftNeeds(state.autoShift.needs);
+      renderAutoShiftStaff(state.autoShift.staff);
+      renderAutoShiftPairs(state.autoShift.pairs);
+      // 「儲存」は押せるままにする：試算表には書けないが、この画面の設定を
+      // 草案生成に反映する（設定を試せないと示範の意味が薄い）。
+      setAutoShiftConfigMsg('warn', '示範模式は試算表に保存しません（設定はこの画面の中だけで効きます）。');
+      renderAutoShiftUndoVisibility(); // 示範模式は lastBatch を持たないので、ここで必ず隠れる
+      return;
+    }
+
+    $('autoShiftStatus').textContent = '讀取中…';
+    const res = await Auth.get('getAutoShiftConfig');
+    if (!res.ok) {
+      $('autoShiftStatus').textContent = res.error === 'unknown action' ? '後端尚未更新' : '讀取失敗';
+      setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error) +
+        (res.error === 'unknown action'
+          ? '（請把 apps-script/AutoShift.gs 一併貼進 Apps Script 並部署新版本）'
+          : ''));
+      return;
+    }
+    $('autoShiftStatus').textContent = '';
+    state.autoShift = res;
+    renderAutoShiftNeeds(res.needs || []);
+    renderAutoShiftStaff(res.staff || []);
+    renderAutoShiftPairs(res.pairs || []);
+    renderAutoShiftUndoVisibility();
+  }
+
+  $('autoShiftSaveConfig').onclick = async function () {
+    if (isDemoMode) {
+      // 示範模式には後端が無いので試算表には書けないが、画面で編集した設定が
+      // 草案生成に効かないと「設定を試せる示範」にならない。メモリー内だけ反映する。
+      state.autoShift.needs = readAutoShiftNeedsFromDom();
+      state.autoShift.staff = readAutoShiftStaffFromDom();
+      state.autoShift.pairs = readAutoShiftPairsFromDom();
+      discardAutoShiftDraft('');
+      setAutoShiftConfigMsg('warn', '示範模式では試算表に保存できません（この画面の設定だけ反映しました）。');
+      return;
+    }
+
+    const btn = $('autoShiftSaveConfig');
+    btn.disabled = true;
+    setAutoShiftConfigMsg('', '儲存中…');
+
+    const res = await Auth.post({
+      action: 'setAutoShiftConfig',
+      needs: readAutoShiftNeedsFromDom(),
+      staff: readAutoShiftStaffFromDom(),
+      pairs: readAutoShiftPairsFromDom(),
+    });
+    btn.disabled = false;
+
+    if (!res.ok) {
+      setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error));
+      return;
+    }
+    state.autoShift = res;
+    renderAutoShiftNeeds(res.needs || []);
+    renderAutoShiftStaff(res.staff || []);
+    renderAutoShiftPairs(res.pairs || []);
+    // 設定が変わった草案はもう「その設定で作った草案」ではない
+    discardAutoShiftDraft('');
+    setAutoShiftConfigMsg('ok', '已儲存設定。');
+  };
+
+  /* ------------------------------------------------------------
+   * AI 自動排班：草案の生成・手直し（STEP5）
+   * ソルバー（AutoShift.buildDraft / recomputeShortagesForDate）は
+   * frontend/js/auto-shift.js の純関数。state.data / state.roster から
+   * 希望を組み立てる以外、ここは新しい通信を一切増やさない。
+   * -------------------------------------------------------------- */
+
+  function setAutoShiftDraftMsg(kind, text) {
+    const el = $('autoShiftDraftMsg');
+    el.className = 'remind-msg' + (kind ? ' ' + kind : '');
+    el.textContent = text || '';
+  }
+
+  /**
+   * 「直前の套用を復原」ボタンの表示/非表示を一本化（loadAutoShiftConfig・
+   * 套用成功後・復原成功後の3箇所から呼ぶ。style.display のトグルをここ以外に
+   * 書かない）。示範模式は lastBatch を持たないので常に隠れる。
+   */
+  /**
+   * 草案を捨てて表を閉じる（週の移動・設定の保存・套用の成功で呼ぶ）。
+   * 草案は希望・設定・対象週の3つに紐づいているので、どれかが変わったら
+   * 残しておく方が危ない。
+   */
+  function discardAutoShiftDraft(msg) {
+    state.autoShiftDraft = null;
+    const area = $('autoShiftDraftArea');
+    if (area) area.style.display = 'none';
+    if (msg) setAutoShiftDraftMsg('warn', msg);
+  }
+
+  function renderAutoShiftUndoVisibility() {
+    const show = !isDemoMode && !!(state.autoShift && state.autoShift.lastBatch);
+    $('autoShiftUndoBtn').style.display = show ? '' : 'none';
+  }
+
+  /**
+   * state.data（Auth.get('getWeek') / 示範模式で読み込んだ生テキスト）を
+   * ソルバーが要る { date: { 姓名: {off:true} | {start,end} } } の形に
+   * 組み立てる。ブランクのセルは一切入れない（書いていない人は候補に
+   * ならないのがソルバーの前提）。
+   */
+  function buildAutoShiftWishes() {
+    const wishes = {};
+    state.days.forEach(function (d) {
+      const date = ymd(d);
+      const dayData = state.data[date];
+      if (!dayData || dayData.__error) return;
+      const dayWishes = {};
+      state.roster.forEach(function (person) {
+        const parsed = parseServerValue(dayData[person.name]);
+        if (!parsed) return;
+        dayWishes[person.name] = parsed.off
+          ? { off: true }
+          : { start: parsed.start, end: parsed.end };
+      });
+      wishes[date] = dayWishes;
+    });
+    return wishes;
+  }
+
+  /** date（'YYYY-MM-DD'）に対応する state.days の Date を探す */
+  function dateObjFor(dateStr) {
+    const hit = state.days.find(function (d) { return ymd(d) === dateStr; });
+    return hit || new Date(dateStr + 'T00:00:00');
+  }
+
+  /**
+   * date（'YYYY-MM-DD'）の朝イチの時段と、ブロックがそれにかかっているかの判定。
+   * どちらもソルバー（auto-shift.js）の関数をそのまま使う——画面側に独自の
+   * 判定を持つと、ソルバーが選ぶ開早担当と画面が候補にする人が食い違い、
+   * 試算表に入る黄色と画面の見た目がずれる。
+   */
+  function morningSlotForDate(date) {
+    return AutoShift.morningSlot(date, state.autoShift.needs || []);
+  }
+
+  function blockCoversSlot(cell, slot) {
+    return AutoShift.blockCoversSlot(cell, slot);
+  }
+
+  /**
+   * その日・その人の「希望」（＝草案を作ったときの入力）。草案は自分が
+   * 作られた週の希望を抱えているので、週を移動しても取り違えない。
+   */
+  function draftWishFor(date, name) {
+    const draft = state.autoShiftDraft;
+    const w = draft && draft.wishes && draft.wishes[date] && draft.wishes[date][name];
+    return w || null;
+  }
+
+  /**
+   * 手直し後、その日の不足だけ数え直して state.autoShiftDraft.shortages を
+   * 入れ替える。AutoShift.recomputeShortagesForDate は人数の過不足しか見ない
+   * （openerMissing は buildDraft の初回ソルブでしか付かない）ので、ここで
+   * 毎回「今その日、朝イチの時段を覆うブロックに opener:true の人がいるか」
+   * を別途チェックし、いなければ openerMissing の警告を足す。
+   */
+  function recomputeDraftShortagesForDate(date) {
+    const draft = state.autoShiftDraft;
+    if (!draft) return;
+    const dayAssign = draft.assign[date] || {};
+    const fresh = AutoShift.recomputeShortagesForDate(
+      date, dayAssign, state.autoShift.needs, state.autoShift.staff);
+
+    // 開早担当：手直しで今の担当が朝イチから外れた（または休みになった）なら
+    // ソルバーと同じ規則で選び直す。店長がバッジで明示的に移した人は、
+    // その人が朝イチにかかっている限りそのまま残る。
+    const morning = morningSlotForDate(date);
+    if (morning) {
+      const current = Object.keys(dayAssign).filter(function (n) {
+        return dayAssign[n] && dayAssign[n].opener;
+      });
+      const stillValid = current.length === 1 && blockCoversSlot(dayAssign[current[0]], morning);
+      if (!stillValid) {
+        current.forEach(function (n) { dayAssign[n].opener = false; });
+        const picked = AutoShift.pickOpener(
+          date, dayAssign, state.autoShift.needs, state.autoShift.staff, state.autoShift.fairness);
+        if (picked) dayAssign[picked].opener = true;
+        draft.openers[date] = picked || null;
+      } else {
+        draft.openers[date] = current[0];
+      }
+
+      if (!draft.openers[date]) {
+        fresh.push({
+          date: date, from: morning.start, to: morning.end,
+          need: Number(morning.minCount) || 0, have: 0, openerMissing: true,
+        });
+      }
+    }
+
+    draft.shortages = draft.shortages.filter(function (s) { return s.date !== date; }).concat(fresh);
+    draft.stats = AutoShift.recomputeStats({
+      dates: draft.dates, assign: draft.assign,
+      wishes: draft.wishes, fairness: state.autoShift.fairness,
+    });
+    // 上限超過の警告は週全体を見ないと出せない（週累計・連勤）ので、
+    // 1日だけ直したときも週ぶん数え直す。生成時の警告を残すと、
+    // 休みにしても「超過」が消えないままになる。
+    draft.warnings = AutoShift.recomputeWarnings({
+      dates: draft.dates, assign: draft.assign, staff: state.autoShift.staff,
+    });
+  }
+
+  /** 手直しのあと、不足・開早担当・時數・採用率をまとめて描き直す */
+  function afterDraftEdit(date) {
+    recomputeDraftShortagesForDate(date);
+    renderAutoShiftDraft();
+    renderAutoShiftShortages();
+  }
+
+  function updateDraftTime(date, name, field, value) {
+    const draft = state.autoShiftDraft;
+    const cell = draft && draft.assign[date] && draft.assign[date][name];
+    if (!cell || cell.off) return;
+
+    // 手直しも本人の希望の範囲内に収める。ここを無検証にすると、画面から
+    // 「希望の外に出ない」という約束を破れてしまう（後端でも弾くが、
+    // その場で理由が出る方が店長には分かりやすい）。
+    const wish = draftWishFor(date, name);
+    const next = { start: cell.start, end: cell.end };
+    next[field] = value;
+    const bad = badDraftTime(next, wish);
+    if (bad) {
+      setAutoShiftDraftMsg('warn', '⚠ ' + name + '：' + bad);
+      renderAutoShiftDraft(); // 入力欄を元の値に戻す
+      return;
+    }
+
+    setAutoShiftDraftMsg('', '');
+    cell[field] = value;
+    afterDraftEdit(date);
+  }
+
+  /** 手直しした時刻が受け入れられない理由（受け入れられるなら null） */
+  function badDraftTime(next, wish) {
+    if (!AutoShift.isHHMM(next.start) || !AutoShift.isHHMM(next.end)) return '時刻の形が正しくありません';
+    if (next.end <= next.start) return '終了が開始より後になっていません';
+    if (!wish || wish.off || !wish.start || !wish.end) return '希望が出ていないので時刻は入れられません';
+    if (next.start < wish.start || next.end > wish.end) {
+      return '本人の希望（' + wish.start + '-' + wish.end + '）の外には出せません';
+    }
+    return null;
+  }
+
+  function toggleDraftOff(date, name) {
+    const draft = state.autoShiftDraft;
+    const dayAssign = draft && draft.assign[date];
+    const cell = dayAssign && dayAssign[name];
+    if (!cell) return; // na セル（ソルバーが触っていない）は切替対象にしない
+
+    if (cell.off) {
+      // 休 → 勤務に戻せるのは、本人が時間帯の希望を出している場合だけ。
+      // 元の希望が排休（または空白）なら、勤務にするのは「出勤不可の人を
+      // 入れる」ことになるので断る。
+      const wish = draftWishFor(date, name);
+      if (!wish || wish.off || !wish.start || !wish.end) {
+        setAutoShiftDraftMsg('warn', '⚠ ' + name + ' はこの日「排休」なので、勤務には戻せません。');
+        return;
+      }
+      setAutoShiftDraftMsg('', '');
+      dayAssign[name] = { start: wish.start, end: wish.end, opener: false, reasons: [] };
+    } else {
+      dayAssign[name] = { off: true };
+    }
+    afterDraftEdit(date);
+  }
+
+  /**
+   * 開早担当バッジをクリック：その日の朝イチの時段（state.autoShift.needs を
+   * その曜日で絞って開始時刻が最も早いもの）にかかっているブロックを持つ人の
+   * 中で、名簿順に次の人へ opener:true を回す（1周して元の人に戻ることもある）。
+   * 手直しで誰も朝イチにいなくなっていたら、何も立てずに抜ける。
+   */
+  function cycleOpener(date, name) {
+    const draft = state.autoShiftDraft;
+    const dayAssign = draft && draft.assign[date];
+    if (!dayAssign) return;
+
+    const morning = morningSlotForDate(date);
+    if (!morning) return;
+
+    const eligible = state.roster
+      .map(function (p) { return p.name; })
+      .filter(function (n) { return blockCoversSlot(dayAssign[n], morning); });
+
+    Object.keys(dayAssign).forEach(function (n) {
+      if (dayAssign[n] && dayAssign[n].opener) dayAssign[n].opener = false;
+    });
+
+    if (eligible.length) {
+      const currentIdx = eligible.indexOf(name);
+      const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % eligible.length;
+      dayAssign[eligible[nextIdx]].opener = true;
+      draft.openers[date] = eligible[nextIdx];
+    } else {
+      draft.openers[date] = null; // 回す相手がいない：誰も立てないまま抜ける
+    }
+
+    recomputeDraftShortagesForDate(date);
+  }
+
+  function renderAutoShiftDraft() {
+    const table = $('autoShiftDraftTable');
+    table.innerHTML = '';
+    const draft = state.autoShiftDraft;
+    if (!draft) return;
+
+    const thead = document.createElement('tr');
+    thead.innerHTML = `<th class="name-col">員工</th>` +
+      state.days.map(function (d) {
+        const w = d.getDay();
+        const cls = w === 6 ? 'sat' : (w === 0 ? 'sun' : '');
+        return `<th class="${cls}">${fmtMD(d)}<br><span class="th-dow">${DOW_ZH[w]}</span></th>`;
+      }).join('') +
+      `<th class="total-col">時數</th>` +
+      `<th class="total-col">採用率</th>`;
+    table.appendChild(thead);
+
+    const statByName = {};
+    (draft.stats && draft.stats.perPerson || []).forEach(function (p) { statByName[p.name] = p; });
+
+    state.roster.forEach(function (person) {
+      const tr = document.createElement('tr');
+      const nameTd = document.createElement('td');
+      nameTd.className = 'name-col';
+      nameTd.textContent = person.name;
+      tr.appendChild(nameTd);
+
+      state.days.forEach(function (d) {
+        const date = ymd(d);
+        const dayAssign = draft.assign[date] || {};
+        const cell = dayAssign[person.name];
+        const td = document.createElement('td');
+
+        if (!cell) {
+          td.className = 'na';
+          td.textContent = '–';
+          tr.appendChild(td);
+          return;
+        }
+
+        if (cell.off) {
+          td.className = 'as-draft-cell';
+          const offBtn = document.createElement('button');
+          offBtn.type = 'button';
+          offBtn.className = 'as-draft-off';
+          offBtn.textContent = '休';
+          offBtn.onclick = function () { toggleDraftOff(date, person.name); };
+          td.appendChild(offBtn);
+          tr.appendChild(td);
+          return;
+        }
+
+        td.className = 'as-draft-cell';
+        if (cell.reasons && cell.reasons.length) td.title = cell.reasons.join(' / ');
+
+        const block = document.createElement('div');
+        block.className = 'as-draft-block';
+
+        if (cell.opener) {
+          const badge = document.createElement('span');
+          badge.className = 'as-opener-badge';
+          badge.textContent = '開';
+          badge.title = '開早擔當（點擊更換）';
+          badge.onclick = function () {
+            cycleOpener(date, person.name);
+            renderAutoShiftDraft();
+            renderAutoShiftShortages();
+          };
+          block.appendChild(badge);
+        }
+
+        const times = document.createElement('div');
+        times.className = 'as-draft-times';
+        const startInput = document.createElement('input');
+        startInput.type = 'time';
+        startInput.className = 'as-draft-time';
+        startInput.value = cell.start;
+        startInput.onchange = function (e) { updateDraftTime(date, person.name, 'start', e.target.value); };
+        const endInput = document.createElement('input');
+        endInput.type = 'time';
+        endInput.className = 'as-draft-time';
+        endInput.value = cell.end;
+        endInput.onchange = function (e) { updateDraftTime(date, person.name, 'end', e.target.value); };
+        times.appendChild(startInput);
+        times.appendChild(endInput);
+        block.appendChild(times);
+
+        const offBtn = document.createElement('button');
+        offBtn.type = 'button';
+        offBtn.className = 'as-draft-off';
+        offBtn.textContent = '休';
+        offBtn.onclick = function () { toggleDraftOff(date, person.name); };
+        block.appendChild(offBtn);
+
+        td.appendChild(block);
+        tr.appendChild(td);
+      });
+
+      const stat = statByName[person.name];
+
+      const hoursTd = document.createElement('td');
+      hoursTd.className = 'total-col';
+      hoursTd.textContent = stat ? (Math.round(stat.minutes / 6) / 10).toFixed(1) : '—';
+      tr.appendChild(hoursTd);
+
+      const rateTd = document.createElement('td');
+      rateTd.className = 'total-col';
+      const before = stat && typeof stat.rateBefore === 'number' ? stat.rateBefore + '%' : '—';
+      const after = stat && typeof stat.rateAfter === 'number' ? stat.rateAfter + '%' : '—';
+      rateTd.textContent = `${before} → ${after}`;
+      tr.appendChild(rateTd);
+
+      table.appendChild(tr);
+    });
+  }
+
+  function renderAutoShiftShortages() {
+    const box = $('autoShiftShortages');
+    const draft = state.autoShiftDraft;
+    const shortages = (draft && draft.shortages || []).slice().sort(function (a, b) {
+      return a.date.localeCompare(b.date) || a.from.localeCompare(b.from);
+    });
+    // 上限超過は「人が足りない」とは別の警告（最低人數を満たすために
+    // plan どおり上限を無視した結果）なので、不足の後ろにまとめて出す。
+    const warnings = (draft && draft.warnings || []).slice().sort(function (a, b) {
+      return a.date.localeCompare(b.date) || a.name.localeCompare(b.name);
+    });
+
+    if (!shortages.length && !warnings.length) {
+      box.innerHTML = '<p class="as-shortage-ok">✓ 目前沒有人力不足的時段</p>';
+      return;
+    }
+
+    function dayLabel(date) {
+      const d = dateObjFor(date);
+      return `${fmtMD(d)}(${DOW_ZH[d.getDay()]})`;
+    }
+
+    const rows = shortages.map(function (s) {
+      let text;
+      if (s.openerMissing) text = `⚠ ${dayLabel(s.date)} 沒有人可以開早班`;
+      else if (s.seniorShort) text = `⚠ ${dayLabel(s.date)} ${s.from}-${s.to} 資深人力少 ${s.need - s.have} 人`;
+      else text = `⚠ ${dayLabel(s.date)} ${s.from}-${s.to} ${s.need - s.have}人不足`;
+      return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
+    }).concat(warnings.map(function (w) {
+      const text = w.kind === 'weeklyMax'
+        ? `⚠ ${dayLabel(w.date)} ${w.name} 超過每週上限 ${w.limit}h（目前 ${w.actual}h）`
+        : `⚠ ${dayLabel(w.date)} ${w.name} 超過連續上班上限 ${w.limit} 天（目前 ${w.actual} 天）`;
+      return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
+    }));
+
+    box.innerHTML = rows.join('');
+  }
+
+  $('autoShiftGenerateBtn').onclick = function () {
+    if (!state.autoShift.needs || !state.autoShift.needs.length) {
+      setAutoShiftDraftMsg('warn', '⚠ 尚未設定「曜日 × 時段的必要人數」，請先在下方「設定」填好並儲存。');
+      return;
+    }
+
+    const dates = state.days.map(ymd);
+    const wishes = buildAutoShiftWishes();
+    const draft = AutoShift.buildDraft({
+      dates: dates,
+      wishes: wishes,
+      needs: state.autoShift.needs,
+      staff: state.autoShift.staff,
+      pairs: state.autoShift.pairs,
+      fairness: state.autoShift.fairness,
+      weights: state.autoShift.weights,
+    });
+    // 草案は「どの週の・どの希望から作ったか」を自分で抱える。週を移動しても
+    // 取り違えないため（移動時には破棄するが、套用の直前にも突き合わせる）。
+    draft.dates = dates;
+    draft.wishes = wishes;
+    state.autoShiftDraft = draft;
+
+    $('autoShiftTarget').textContent = weekRangeLabel();
+    // 既に套用した週は、セルの文字が確定内容に置き換わっている＝それを
+    // 「希望」として読んでしまう。元の希望は `自動排班紀錄` にしか無い。
+    const applied = (state.autoShift.appliedDates || []).filter(function (d) {
+      return dates.indexOf(d) !== -1;
+    });
+    if (applied.length) {
+      setAutoShiftDraftMsg('warn',
+        '⚠ この週は既に套用済みです（' + applied.length + '日ぶん）。セルの文字は確定内容に' +
+        '置き換わっているので、この草案はそれを希望として扱っています。元の希望は' +
+        '試算表の「自動排班紀錄」にあります。やり直すなら先に「復原」してください。');
+    } else {
+      setAutoShiftDraftMsg('', '');
+    }
+    $('autoShiftDraftArea').style.display = '';
+    renderAutoShiftDraft();
+    renderAutoShiftShortages();
+  };
+
+  /**
+   * 草案を試算表に套用する（STEP6）。示範模式では後端が無いので、
+   * 確認すら出さずにメッセージだけ出して止める（autoShiftSaveConfig の
+   * isDemoMode ガードと同じ形）。
+   */
+  $('autoShiftApplyBtn').onclick = async function () {
+    if (isDemoMode) {
+      setAutoShiftDraftMsg('warn', '示範模式無法套用到試算表。');
+      return;
+    }
+    if (!state.autoShiftDraft) return; // 草案が無ければ押せないはずだが、念のため
+
+    // 草案が作られた週と、いま表示している週が一致していることを確かめる。
+    // ずれていたら別の週のセルに書き込んでしまう。
+    const shown = state.days.map(ymd).join(',');
+    if ((state.autoShiftDraft.dates || []).join(',') !== shown) {
+      setAutoShiftDraftMsg('warn', '⚠ 草案は別の週のものです。もう一度「草案を作る」から始めてください。');
+      return;
+    }
+
+    if (!confirm('套用後，確定的班表會立即出現在員工的「今週のシフト」頁面，確定要套用嗎？')) return;
+
+    const btn = $('autoShiftApplyBtn');
+    btn.disabled = true;
+    setAutoShiftDraftMsg('', '套用中…');
+
+    const res = await Auth.post({ action: 'applyAutoShift', assign: state.autoShiftDraft.assign });
+    btn.disabled = false;
+
+    if (!res.ok) {
+      // 失敗時は state.autoShiftDraft に触らない：店長が指摘されたセルを直して再試行できる。
+      setAutoShiftDraftMsg('error', '⚠ ' + Auth.describeError(res.error));
+      return;
+    }
+
+    // 套用が成功した時点で草案は本物の班表になった。編集できそうに見えて
+    // 実は何にも紐づかない草案を画面に残すより、消して隠す方が誤解が無い。
+    state.autoShift = res;
+    state.autoShiftDraft = null;
+    $('autoShiftDraftArea').style.display = 'none';
+    setAutoShiftDraftMsg('ok', '已套用到試算表。');
+    renderAutoShiftUndoVisibility();
+    await loadWeek(); // 上の「全員班表」もその場で確定後の内容/色に更新する
+  };
+
+  /** 直前の套用バッチを復原する（STEP6）。 */
+  $('autoShiftUndoBtn').onclick = async function () {
+    if (isDemoMode || !state.autoShift || !state.autoShift.lastBatch) return;
+    if (!confirm('直前の套用を取消して元の内容に戻します。よろしいですか？')) return;
+
+    const btn = $('autoShiftUndoBtn');
+    btn.disabled = true;
+    setAutoShiftDraftMsg('', '復原中…');
+
+    const res = await Auth.post({ action: 'undoAutoShift', batchId: state.autoShift.lastBatch.batchId });
+    btn.disabled = false;
+
+    if (!res.ok) {
+      setAutoShiftDraftMsg('error', '⚠ ' + Auth.describeError(res.error));
+      return;
+    }
+
+    state.autoShift = res;
+    renderAutoShiftUndoVisibility();
+    setAutoShiftDraftMsg('ok', '已復原。');
+    await loadWeek();
+  };
 
   /* ============================================================
    * LINE 催繳提醒

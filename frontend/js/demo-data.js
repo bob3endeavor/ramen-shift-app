@@ -26,6 +26,27 @@ const DEMO_PATTERNS = {
   "林小美": ["排休\nday off","10:30\n15:30","10:30\n15:30","17:30\n21:30","11:30\n15:30","排休\nday off","排休\nday off"],
 };
 
+/**
+ * 示範模式下の AI 自動排班「必要人數」（STEP1 の初期値と同じ営業時間）。
+ * 星期は 1=一...6=六、7=日。示範模式では套用はできないが、草案生成は
+ * DEMO_PATTERNS を希望として使って動かせるようにする。
+ */
+const DEMO_AUTO_SHIFT_NEEDS = (function () {
+  function row(weekday, start, end, minCount, idealCount) {
+    return { weekday: weekday, start: start, end: end, minCount: minCount, idealCount: idealCount, seniorCount: 0, note: '' };
+  }
+  const rows = [];
+  [1, 2, 3, 4, 5, 7].forEach(function (weekday) {
+    rows.push(row(weekday, '10:30', '15:30', 2, 3));
+    rows.push(row(weekday, '15:30', '17:30', 1, 2));
+    rows.push(row(weekday, '17:30', '21:30', 2, 3));
+  });
+  rows.push(row(6, '10:30', '15:30', 3, 4));
+  rows.push(row(6, '15:30', '17:30', 2, 3));
+  rows.push(row(6, '17:30', '22:00', 3, 4));
+  return rows;
+})();
+
 /** 示範模式下「登入的人」是誰（對應 whoami 的回傳） */
 const DEMO_ME = { name: "李小華", role: "PT", email: "demo.staff@example.com" };
 

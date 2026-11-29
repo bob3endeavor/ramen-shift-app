@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-11-13 pay-sim-settings';
+const CODE_VERSION = '2026-11-29 auto-shift-review-fixes';
 
 /* ============================================================
  * Script Properties
@@ -2950,6 +2950,7 @@ function doGet(e) {
     if (action === 'getAdminRoster') return handleGetAdminRoster_(who);
     if (action === 'getReminderConfig') return handleGetReminderConfig_(who);
     if (action === 'startLineLink') return handleStartLineLink_(who, p);
+    if (action === 'getAutoShiftConfig') return handleGetAutoShiftConfig_(who);
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
@@ -3999,6 +4000,9 @@ function doPost(e) {
     if (action === 'unlinkAdminNotify') return handleUnlinkAdminNotify_(who);
     if (action === 'setReminderConfig') return handleSetReminderConfig_(who, body);
     if (action === 'sendReminderTest') return handleSendReminderTest_(who, body);
+    if (action === 'setAutoShiftConfig') return handleSetAutoShiftConfig_(who, body);
+    if (action === 'applyAutoShift') return handleApplyAutoShift_(who, body);
+    if (action === 'undoAutoShift') return handleUndoAutoShift_(who, body);
 
     return jsonOut_({ ok: false, error: 'unknown action' });
   } catch (err) {
@@ -4061,7 +4065,19 @@ function handleSubmitShift_(who, body) {
     value = body.start + '\n' + body.end;
   }
 
-  loc.sheet.getRange(person.row, loc.col).setValue(value);
+  // AI 自動排班の套用（applyAutoShift_）は、同じ列を読んでから書き戻す。
+  // その間にここが素通りすると、本人が今出した希望が套用側の古い読み取りで
+  // 潰され、しかも紀錄にも残らない（復原しても戻らない）。同じ Script Lock を
+  // 取って順番に通す。取れなければ「もう一度」と返す——1セルの保存なので、
+  // 黙って上書きされるより再試行してもらう方がよい。
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return jsonOut_({ ok: false, error: 'busy_try_again' });
+  try {
+    loc.sheet.getRange(person.row, loc.col).setValue(value);
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
 
   // 通知はここでは送らない。「送出班表」でまとめて 1 通にするため、
   // 何日分いじったかだけ数えておく（notifySubmit が取り出して送る）。
@@ -4271,6 +4287,99 @@ function selfTest() {
   eq('目標：未来の行からは引き継がない', goalFutureOnly.monthlyGoal, null);
 
   eq('目標：行が無ければnull', selectGoalForMonth_([], '2026-11').monthlyGoal, null);
+
+  // --- AI 自動排班（確定色の判定・採用率の計算 / STEP7）
+  // 色の定数（apps-script/AutoShift.gs の AUTO_SHIFT_COLOR_*）を変えたら
+  // 必ずここで落ちるように、定数参照ではなくリテラルの16進で書く。
+  eq('開早担当色(#ffe599)はconfirmed判定', cellColorStatus_('#ffe599'), 'confirmed');
+  eq('その他の確定色(#b6d7a8)はconfirmed判定', cellColorStatus_('#b6d7a8'), 'confirmed');
+  eq('排休色(#d9d9d9)はoff判定', cellColorStatus_('#d9d9d9'), 'off');
+
+  // 採用率の計算式そのもの（apps-script/AutoShift.gs の
+  // autoShiftFairnessStats_: rate = round1_(100 * confirmedMinutes / wishMinutes)）
+  // を代表値1組で確かめる。130分確定 / 240分希望 → 54.2%。
+  eq('採用率の計算（確定130分/希望240分→54.2%）', round1_(100 * 130 / 240), 54.2);
+
+  // --- AI 自動排班：套用の関門（最終レビューで足した検証。ここが素通りすると
+  // 希望の外・空白セル・別の週に書き込める。試算表は触らない純粋な関数だけ見る）
+  eq('実在しない日付は通さない', autoShiftRealDate_('2026-11-31'), null);
+  eq('形が違う日付は通さない', autoShiftRealDate_('2026/11/30'), null);
+  eq('実在する日付は通る', !!autoShiftRealDate_('2026-11-30'), true);
+  const nowFor2026 = new Date(2026, 10, 29); // 2026-11-29（検証を今日の日付に依存させない）
+  eq('同じ週の日付なら通る',
+    validateAutoShiftDates_(['2026-11-09', '2026-11-15'], nowFor2026).ok, true);
+  eq('週をまたぐ日付は通さない',
+    validateAutoShiftDates_(['2026-11-15', '2026-11-16'], nowFor2026).error, 'dates_span_weeks');
+  eq('8日ぶんは通さない',
+    validateAutoShiftDates_(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12',
+      '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16'], nowFor2026).error, 'too_many_dates');
+  // monthSheet_ は年を見ないので、別の年の日付は今年の分頁に当たってしまう
+  eq('別の年の日付は通さない',
+    validateAutoShiftDates_(['2027-11-09'], nowFor2026).error, 'date_wrong_year');
+  eq('年をまたぐ週だけは隣の年も通る',
+    validateAutoShiftDates_(['2026-12-28', '2027-01-03'], nowFor2026).ok, true);
+
+  // 紀錄の畳み込み（どれが「本人の希望」か／取り消した套用を確定に数えないか）
+  function logRow(date, name, orig, applied, wish, status) {
+    return ['b1', '2026-11-29 10:00', date, name, orig, '#ffffff', applied, wish, status];
+  }
+  const foldLive = autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '確定'));
+  eq('生きている行：その行の希望と新內容が正解', foldLive['2026-11-09|王'].appliedText, '11:00\n15:00');
+  eq('生きている行：當時希望も使う', foldLive['2026-11-09|王'].wishText, '11:00\n17:00');
+
+  const foldUndone = autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '已復原'));
+  eq('復原済み：新內容は確定に数えない', foldUndone['2026-11-09|王'].appliedText, '');
+  eq('復原済み：希望も今のセルから読む（古い希望が勝ち続けない）',
+    foldUndone['2026-11-09|王'].wishText, '');
+
+  const foldChain = autoShiftFoldLogRow_(
+    autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '確定')),
+    logRow('2026-11-09', '王', '11:00\n15:00', '12:00\n15:00', '11:00\n17:00', '已復原'));
+  eq('2回目を復原したら、1回目の希望を引き継ぐ', foldChain['2026-11-09|王'].wishText, '11:00\n17:00');
+  eq('2回目を復原したら、確定は今のセルから読む', foldChain['2026-11-09|王'].appliedText, '');
+
+  const foldPending = autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '套用中'));
+  eq('套用中（書き込み途中で落ちた）：確定に数えない', foldPending['2026-11-09|王'].appliedText, '');
+  eq('套用中：pending の印が付く', foldPending['2026-11-09|王'].pending, true);
+
+  // 希望との突き合わせ（空白は埋めない・排休に勤務を入れない・希望の外に出ない）
+  const wishRange = parseShiftCell_('11:00\n17:00');
+  eq('希望の範囲内なら通る',
+    autoShiftEntryFitsWish_({ off: false, start: '11:00', end: '15:00' }, wishRange), true);
+  eq('希望より早い出勤は通さない',
+    autoShiftEntryFitsWish_({ off: false, start: '10:30', end: '15:00' }, wishRange), false);
+  eq('希望より遅い退勤は通さない',
+    autoShiftEntryFitsWish_({ off: false, start: '11:00', end: '21:30' }, wishRange), false);
+  eq('希望が空白のセルには何も書かない',
+    autoShiftEntryFitsWish_({ off: false, start: '11:00', end: '15:00' }, parseShiftCell_('')), false);
+  eq('希望が空白なら排休すら書かない',
+    autoShiftEntryFitsWish_({ off: true }, parseShiftCell_('')), false);
+  eq('排休の希望に勤務は入れない',
+    autoShiftEntryFitsWish_({ off: false, start: '11:00', end: '15:00' }, parseShiftCell_('排休\nday off')), false);
+  eq('希望が通らず排休で確定するのは許す',
+    autoShiftEntryFitsWish_({ off: true }, wishRange), true);
+
+  // 開早担当（黄色）は1日1人・朝イチの時段にかかっている人だけ
+  const openerNeeds = [
+    { weekday: 1, start: '10:30', end: '15:30', minCount: 2, idealCount: 2, seniorCount: 0 },
+    { weekday: 1, start: '15:30', end: '21:30', minCount: 2, idealCount: 2, seniorCount: 0 },
+  ];
+  eq('朝にかかっていれば開早担当にできる',
+    validateAutoShiftOpeners_('2026-11-09', { A: { start: '14:00', end: '18:00', opener: true } }, openerNeeds).ok, true);
+  eq('夕方だけの人は開早担当にできない',
+    validateAutoShiftOpeners_('2026-11-09', { A: { start: '15:30', end: '21:30', opener: true } }, openerNeeds).error,
+    'opener_not_in_morning');
+  eq('開早担当が2人は通さない',
+    validateAutoShiftOpeners_('2026-11-09', {
+      A: { start: '10:30', end: '15:30', opener: true },
+      B: { start: '10:30', end: '15:30', opener: true },
+    }, openerNeeds).error, 'too_many_openers');
+  eq('開早担当が居ない日はそれで通る',
+    validateAutoShiftOpeners_('2026-11-09', { A: { start: '10:30', end: '15:30' } }, openerNeeds).ok, true);
+
+  // 設定の自由入力：先頭が = は数式になってしまうので受けない
+  eq('先頭が = の姓名は受けない', autoShiftFreeText_('=1+1', 100), null);
+  eq('普通の姓名はそのまま', autoShiftFreeText_(' 王大明 ', 100), '王大明');
 
   const msg = fails.length
     ? '✗ ' + fails.length + ' / ' + checked + ' 項失敗\n' + fails.join('\n')

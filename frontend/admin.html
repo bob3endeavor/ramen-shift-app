@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261113">
+<link rel="stylesheet" href="css/style.css?v=20261128">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* 例外で画面が真っ白のまま終わらないよう、エラーを画面上に出す。
@@ -121,10 +121,90 @@
       </div>
     </div>
 
+    <!-- AI 自動排班 -->
+    <div class="section" style="margin-bottom:28px;">
+      <div class="section-title">
+        <span class="num">03</span><h2>AI 自動排班</h2>
+        <span class="sub" id="autoShiftStatus">讀取中…</span>
+      </div>
+
+      <div class="as-draft-bar">
+        <button class="btn-primary" id="autoShiftGenerateBtn">🤖 自動排班（草案を作る）</button>
+        <span class="as-draft-target" id="autoShiftTarget"></span>
+        <!-- 復原は草案の外に置く：套用に成功すると草案表は閉じるので、
+             この中に入れると「套用した直後に復原できない」ことになる。 -->
+        <button class="btn-link" id="autoShiftUndoBtn" style="display:none;">直前の套用を復原</button>
+      </div>
+      <p class="remind-msg" id="autoShiftDraftMsg"></p>
+
+      <div id="autoShiftDraftArea" style="display:none;">
+        <div class="preview-wrap"><table class="matrix admin-matrix as-draft-table" id="autoShiftDraftTable"></table></div>
+        <div class="as-shortages" id="autoShiftShortages"></div>
+        <div class="as-draft-actions">
+          <button class="btn-primary" id="autoShiftApplyBtn">試算表に套用</button>
+        </div>
+      </div>
+
+      <details class="fold" id="autoShiftFold">
+        <summary class="fold-summary">
+          <span class="fold-title">⚙ 設定</span>
+          <span class="fold-sub">必要人數・個人設定・搭配</span>
+        </summary>
+        <div class="fold-body">
+
+          <div class="as-block">
+            <div class="as-block-title">曜日 × 時段的必要人數</div>
+            <div class="preview-wrap as-wrap">
+              <table class="as-table" id="asNeedsTable">
+                <thead><tr>
+                  <th>星期</th><th>開始</th><th>結束</th><th>最低</th><th>理想</th><th>資深</th><th>備註</th><th></th>
+                </tr></thead>
+                <tbody id="asNeedsBody"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn-link as-add" id="asNeedsAddBtn">+ 新增時段</button>
+          </div>
+
+          <div class="as-block">
+            <div class="as-block-title">個人設定</div>
+            <div class="preview-wrap as-wrap">
+              <table class="as-table" id="asStaffTable">
+                <thead><tr>
+                  <th>姓名</th><th>能力<br>1~5</th><th>週上限<br>時數</th><th>週目標<br>時數</th>
+                  <th>單日<br>最少</th><th>單日<br>最多</th><th>連續<br>上限</th><th>啟用</th><th></th>
+                </tr></thead>
+                <tbody id="asStaffBody"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn-link as-add" id="asStaffAddBtn">+ 新增員工</button>
+          </div>
+
+          <div class="as-block">
+            <div class="as-block-title">搭配（優先一起排 / 避免一起排）</div>
+            <div class="preview-wrap as-wrap">
+              <table class="as-table" id="asPairsTable">
+                <thead><tr><th>姓名A</th><th>姓名B</th><th>類型</th><th>權重</th><th></th></tr></thead>
+                <tbody id="asPairsBody"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn-link as-add" id="asPairsAddBtn">+ 新增搭配</button>
+          </div>
+
+          <button class="btn-primary" id="autoShiftSaveConfig">儲存設定</button>
+          <p class="remind-msg" id="autoShiftConfigMsg"></p>
+
+          <div class="note">
+            這份設定存在試算表的隱藏分頁（自動排班需求／自動排班員工／自動排班搭配），
+            可以直接在試算表上編輯，跟這裡是同一份資料。
+          </div>
+        </div>
+      </details>
+    </div>
+
     <!-- LINE 催繳提醒 -->
     <div class="section" style="margin-bottom:28px;">
       <div class="section-title">
-        <span class="num">03</span><h2>LINE 催繳提醒</h2>
+        <span class="num">04</span><h2>LINE 催繳提醒</h2>
         <span class="sub" id="remindStatus">讀取中…</span>
       </div>
 
@@ -164,7 +244,7 @@
     <!-- 提交通知 -->
     <div class="section" style="margin-bottom:28px;">
       <div class="section-title">
-        <span class="num">04</span><h2>提交通知</h2>
+        <span class="num">05</span><h2>提交通知</h2>
         <span class="sub" id="notifyStatus">讀取中…</span>
       </div>
 
@@ -197,7 +277,7 @@
     <div class="section" style="margin-bottom:28px;">
       <details class="fold">
         <summary class="fold-summary">
-          <span class="num">05</span>
+          <span class="num">06</span>
           <span class="fold-title">員工帳號綁定狀態</span>
           <span class="fold-sub" id="rosterSheetLabel"></span>
         </summary>
@@ -215,8 +295,9 @@
 </div>
 
 <script src="js/config.js?v=20261113"></script>
-<script src="js/demo-data.js?v=20261113"></script>
-<script src="js/auth.js?v=20261113"></script>
-<script src="js/admin.js?v=20261113"></script>
+<script src="js/demo-data.js?v=20261128"></script>
+<script src="js/auth.js?v=20261129"></script>
+<script src="js/auto-shift.js?v=20261129"></script>
+<script src="js/admin.js?v=20261129"></script>
 </body>
 </html>

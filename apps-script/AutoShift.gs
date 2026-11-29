@@ -804,7 +804,7 @@ function applyAutoShift_(who, body) {
     const appliedAt = Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
     const logMap = readAutoShiftLogByDateName_();
     const logRows = [];
-    const writes = []; // [{sheet, col, rowIdx, content, color}]
+    const writes = []; // [{sheet, col, row, content, color}]
 
     for (let di = 0; di < dates.length; di++) {
       const date = dates[di];
@@ -852,7 +852,7 @@ function applyAutoShift_(who, body) {
           label = '確定';
         }
 
-        writes.push({ sheet: loc.sheet, col: loc.col, rowIdx: i, content: newContent, color: newColor });
+        writes.push({ sheet: loc.sheet, col: loc.col, row: person.row, content: newContent, color: newColor });
         logRows.push([batchId, appliedAt, date, person.name, originalContent, originalColor, newContent, wishText, label]);
       }
     }
@@ -897,24 +897,24 @@ function autoShiftWriteCells_(writes) {
 
   Object.keys(groups).sort().forEach(function (key) {
     const g = groups[key];
-    g.items.sort(function (a, b) { return a.rowIdx - b.rowIdx; });
+    g.items.sort(function (a, b) { return a.row - b.row; });
 
     let run = null;
     function flushRun() {
       if (!run) return;
-      const range = g.sheet.getRange(STAFF_START_ROW + run.start, g.col, run.contents.length, 1);
+      const range = g.sheet.getRange(run.row, g.col, run.contents.length, 1);
       range.setValues(run.contents.map(function (c) { return [c]; }));
       range.setBackgrounds(run.colors.map(function (c) { return [c]; }));
       run = null;
     }
     g.items.forEach(function (it) {
-      if (run && it.rowIdx === run.start + run.contents.length) {
+      if (run && it.row === run.row + run.contents.length) {
         run.contents.push(it.content);
         run.colors.push(it.color);
         return;
       }
       flushRun();
-      run = { start: it.rowIdx, contents: [it.content], colors: [it.color] };
+      run = { row: it.row, contents: [it.content], colors: [it.color] };
     });
     flushRun();
   });
@@ -957,9 +957,9 @@ function undoAutoShift_(who, body) {
       const loc = locateDate_(m.date);
       if (!loc) { skipped.push(m.date + ' ' + m.name); return; } // 分頁の構造が変わった
       const roster = getRoster_(loc.sheet);
-      const idx = roster.findIndex(function (p) { return p.name === m.name; });
-      if (idx === -1) { skipped.push(m.date + ' ' + m.name); return; } // 名簿から外れた人
-      writes.push({ sheet: loc.sheet, col: loc.col, rowIdx: idx, content: m.originalContent, color: m.originalColor });
+      const person = roster.find(function (p) { return p.name === m.name; });
+      if (!person) { skipped.push(m.date + ' ' + m.name); return; } // 名簿から外れた人
+      writes.push({ sheet: loc.sheet, col: loc.col, row: person.row, content: m.originalContent, color: m.originalColor });
       restoredRows.push(m.row);
     });
 

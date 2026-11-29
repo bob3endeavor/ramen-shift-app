@@ -599,6 +599,25 @@ function readAutoShiftLogByDateName_() {
   return map;
 }
 
+/**
+ * 既に套用した（まだ復原していない）日付の一覧。
+ * 套用するとセルの文字は確定内容に置き換わるので、その週で草案を作り直すと
+ * 「確定内容を希望として読む」ことになる——管理頁でそう警告するために返す。
+ */
+function autoShiftAppliedDates_() {
+  const sh = autoShiftLogSheet_(false);
+  if (!sh || sh.getLastRow() < 3) return [];
+  const rows = sh.getRange(3, 1, sh.getLastRow() - 2, AUTO_SHIFT_LOG_HEADER.length).getDisplayValues();
+  const set = {};
+  rows.forEach(function (r) {
+    const date = String(r[2] || '').trim();
+    if (!date) return;
+    if (String(r[8] || '').trim() === AUTO_SHIFT_LOG_UNDONE) return;
+    set[date] = true;
+  });
+  return Object.keys(set).sort();
+}
+
 /** [{name, wishMinutes, confirmedMinutes, rate}]（rate は 0-100、希望が無い人は null） */
 function autoShiftFairnessStats_() {
   const logMap = readAutoShiftLogByDateName_();
@@ -662,6 +681,7 @@ function getAutoShiftConfig_() {
     weights: readAutoShiftWeights_(),
     fairness: autoShiftFairnessStats_(),
     lastBatch: readAutoShiftLastBatch_(),
+    appliedDates: autoShiftAppliedDates_(),
   };
 }
 

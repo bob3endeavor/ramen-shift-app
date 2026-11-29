@@ -255,6 +255,13 @@
     state.days = buildDays(state.weekOffset);
     $('weekLabel').textContent = weekRangeLabel();
 
+    // 表示する週が変わったら草案は捨てる。残しておくと、画面は新しい週の
+    // 日付で描き直されるのに、送る内容は古い週のまま——という取り違えが起きる。
+    const shown = state.days.map(ymd).join(',');
+    if (state.autoShiftDraft && (state.autoShiftDraft.dates || []).join(',') !== shown) {
+      discardAutoShiftDraft('⚠ 週を移動したので草案は破棄しました。');
+    }
+
     if (isDemoMode) {
       state.data = {};
       state.days.forEach(function (d, i) {
@@ -434,10 +441,10 @@
   }
 
   function asStaffRow(data) {
-    data = Object.assign({
-      name: '', skill: 1, weeklyMaxHours: 32, weeklyGoalHours: 0,
-      dayMinHours: 4, dayMaxHours: 8, continuityMax: 5, enabled: true,
-    }, data || {});
+    // 既定値はソルバー（auto-shift.js の DEFAULT_STAFF）と同じ値にする。
+    // 画面に出ている数字と、行が無い人にソルバーが使う数字が違うと、
+    // 「上限 32h と書いてあるのに 60h まで入る」ことになる。
+    data = Object.assign({ name: '', enabled: true }, AutoShift.DEFAULT_STAFF, data || {});
     const tr = document.createElement('tr');
     tr.innerHTML =
       `<td><input type="text" class="as-name" maxlength="20" value="${escapeHtml(data.name)}"></td>` +
@@ -552,8 +559,9 @@
       renderAutoShiftNeeds(state.autoShift.needs);
       renderAutoShiftStaff(state.autoShift.staff);
       renderAutoShiftPairs(state.autoShift.pairs);
-      setAutoShiftConfigMsg('warn', '示範模式無法讀取／儲存設定。');
-      $('autoShiftSaveConfig').disabled = true;
+      // 「儲存」は押せるままにする：試算表には書けないが、この画面の設定を
+      // 草案生成に反映する（設定を試せないと示範の意味が薄い）。
+      setAutoShiftConfigMsg('warn', '示範模式は試算表に保存しません（設定はこの画面の中だけで効きます）。');
       renderAutoShiftUndoVisibility(); // 示範模式は lastBatch を持たないので、ここで必ず隠れる
       return;
     }
@@ -577,7 +585,16 @@
   }
 
   $('autoShiftSaveConfig').onclick = async function () {
-    if (isDemoMode) { setAutoShiftConfigMsg('warn', '示範模式無法儲存設定。'); return; }
+    if (isDemoMode) {
+      // 示範模式には後端が無いので試算表には書けないが、画面で編集した設定が
+      // 草案生成に効かないと「設定を試せる示範」にならない。メモリー内だけ反映する。
+      state.autoShift.needs = readAutoShiftNeedsFromDom();
+      state.autoShift.staff = readAutoShiftStaffFromDom();
+      state.autoShift.pairs = readAutoShiftPairsFromDom();
+      discardAutoShiftDraft('');
+      setAutoShiftConfigMsg('warn', '示範模式では試算表に保存できません（この画面の設定だけ反映しました）。');
+      return;
+    }
 
     const btn = $('autoShiftSaveConfig');
     btn.disabled = true;
@@ -599,6 +616,8 @@
     renderAutoShiftNeeds(res.needs || []);
     renderAutoShiftStaff(res.staff || []);
     renderAutoShiftPairs(res.pairs || []);
+    // 設定が変わった草案はもう「その設定で作った草案」ではない
+    discardAutoShiftDraft('');
     setAutoShiftConfigMsg('ok', '已儲存設定。');
   };
 
@@ -620,6 +639,18 @@
    * 套用成功後・復原成功後の3箇所から呼ぶ。style.display のトグルをここ以外に
    * 書かない）。示範模式は lastBatch を持たないので常に隠れる。
    */
+  /**
+   * 草案を捨てて表を閉じる（週の移動・設定の保存・套用の成功で呼ぶ）。
+   * 草案は希望・設定・対象週の3つに紐づいているので、どれかが変わったら
+   * 残しておく方が危ない。
+   */
+  function discardAutoShiftDraft(msg) {
+    state.autoShiftDraft = null;
+    const area = $('autoShiftDraftArea');
+    if (area) area.style.display = 'none';
+    if (msg) setAutoShiftDraftMsg('warn', msg);
+  }
+
   function renderAutoShiftUndoVisibility() {
     const show = !isDemoMode && !!(state.autoShift && state.autoShift.lastBatch);
     $('autoShiftUndoBtn').style.display = show ? '' : 'none';
@@ -650,12 +681,6 @@
     return wishes;
   }
 
-  /** JS の Date#getDay()（0=日...6=土）をソルバーの 1(一)〜7(日) に合わせる */
-  function isoWeekdayOfDate(d) {
-    const w = d.getDay();
-    return w === 0 ? 7 : w;
-  }
-
   /** date（'YYYY-MM-DD'）に対応する state.days の Date を探す */
   function dateObjFor(dateStr) {
     const hit = state.days.find(function (d) { return ymd(d) === dateStr; });
@@ -663,45 +688,27 @@
   }
 
   /**
-   * 「休」→ブロックに切り替えるときの初期時刻。本人がその日に書いた希望が
-   * 時間指定ならそれを使う（通常は無いはず：休に切り替わっているのは元の
-   * 希望が排休だったときだけ）。無ければその曜日の必要人數の時段から、
-   * 開店〜閉店の範囲を拾う。どちらも無ければ設定画面の既定値と同じ値。
+   * date（'YYYY-MM-DD'）の朝イチの時段と、ブロックがそれにかかっているかの判定。
+   * どちらもソルバー（auto-shift.js）の関数をそのまま使う——画面側に独自の
+   * 判定を持つと、ソルバーが選ぶ開早担当と画面が候補にする人が食い違い、
+   * 試算表に入る黄色と画面の見た目がずれる。
    */
-  function seedTimesForFlip(date, name) {
-    const wishes = buildAutoShiftWishes();
-    const w = wishes[date] && wishes[date][name];
-    if (w && !w.off && w.start && w.end) return { start: w.start, end: w.end };
+  function morningSlotForDate(date) {
+    return AutoShift.morningSlot(date, state.autoShift.needs || []);
+  }
 
-    const weekday = isoWeekdayOfDate(dateObjFor(date));
-    const needsForDay = (state.autoShift.needs || []).filter(function (n) { return n.weekday === weekday; });
-    if (needsForDay.length) {
-      const starts = needsForDay.map(function (n) { return n.start; }).sort();
-      const ends = needsForDay.map(function (n) { return n.end; }).sort();
-      return { start: starts[0], end: ends[ends.length - 1] };
-    }
-    return { start: '10:30', end: '15:30' };
+  function blockCoversSlot(cell, slot) {
+    return AutoShift.blockCoversSlot(cell, slot);
   }
 
   /**
-   * date（'YYYY-MM-DD'）の朝イチの時段：state.autoShift.needs をその曜日で
-   * 絞って開始時刻が最も早いもの。その曜日に時段が無ければ null。
-   * cycleOpener・updateDraftTime・recomputeDraftShortagesForDate で
-   * 同じ「朝イチの時段」の定義を共有するための一本化。
+   * その日・その人の「希望」（＝草案を作ったときの入力）。草案は自分が
+   * 作られた週の希望を抱えているので、週を移動しても取り違えない。
    */
-  function morningSlotForDate(date) {
-    const weekday = isoWeekdayOfDate(dateObjFor(date));
-    const needsForDay = (state.autoShift.needs || [])
-      .filter(function (n) { return n.weekday === weekday; })
-      .slice()
-      .sort(function (a, b) { return a.start.localeCompare(b.start); });
-    return needsForDay.length ? needsForDay[0] : null;
-  }
-
-  /** cell（割り当てブロック）が slot（朝イチの時段）にかかっているか */
-  function blockCoversSlot(cell, slot) {
-    return !!(slot && cell && !cell.off && cell.start && cell.end &&
-      cell.start < slot.end && slot.start < cell.end);
+  function draftWishFor(date, name) {
+    const draft = state.autoShiftDraft;
+    const w = draft && draft.wishes && draft.wishes[date] && draft.wishes[date][name];
+    return w || null;
   }
 
   /**
@@ -715,34 +722,82 @@
     const draft = state.autoShiftDraft;
     if (!draft) return;
     const dayAssign = draft.assign[date] || {};
-    const fresh = AutoShift.recomputeShortagesForDate(date, dayAssign, state.autoShift.needs);
+    const fresh = AutoShift.recomputeShortagesForDate(
+      date, dayAssign, state.autoShift.needs, state.autoShift.staff);
 
+    // 開早担当：手直しで今の担当が朝イチから外れた（または休みになった）なら
+    // ソルバーと同じ規則で選び直す。店長がバッジで明示的に移した人は、
+    // その人が朝イチにかかっている限りそのまま残る。
     const morning = morningSlotForDate(date);
     if (morning) {
-      const hasOpener = Object.keys(dayAssign).some(function (n) {
-        const cell = dayAssign[n];
-        return cell && cell.opener && blockCoversSlot(cell, morning);
+      const current = Object.keys(dayAssign).filter(function (n) {
+        return dayAssign[n] && dayAssign[n].opener;
       });
-      if (!hasOpener) {
+      const stillValid = current.length === 1 && blockCoversSlot(dayAssign[current[0]], morning);
+      if (!stillValid) {
+        current.forEach(function (n) { dayAssign[n].opener = false; });
+        const picked = AutoShift.pickOpener(
+          date, dayAssign, state.autoShift.needs, state.autoShift.staff, state.autoShift.fairness);
+        if (picked) dayAssign[picked].opener = true;
+        draft.openers[date] = picked || null;
+      } else {
+        draft.openers[date] = current[0];
+      }
+
+      if (!draft.openers[date]) {
         fresh.push({
           date: date, from: morning.start, to: morning.end,
-          need: morning.minCount, have: 0, openerMissing: true,
+          need: Number(morning.minCount) || 0, have: 0, openerMissing: true,
         });
       }
     }
 
     draft.shortages = draft.shortages.filter(function (s) { return s.date !== date; }).concat(fresh);
+    draft.stats = AutoShift.recomputeStats({
+      dates: draft.dates, assign: draft.assign,
+      wishes: draft.wishes, fairness: state.autoShift.fairness,
+    });
+  }
+
+  /** 手直しのあと、不足・開早担当・時數・採用率をまとめて描き直す */
+  function afterDraftEdit(date) {
+    recomputeDraftShortagesForDate(date);
+    renderAutoShiftDraft();
+    renderAutoShiftShortages();
   }
 
   function updateDraftTime(date, name, field, value) {
     const draft = state.autoShiftDraft;
     const cell = draft && draft.assign[date] && draft.assign[date][name];
     if (!cell || cell.off) return;
+
+    // 手直しも本人の希望の範囲内に収める。ここを無検証にすると、画面から
+    // 「希望の外に出ない」という約束を破れてしまう（後端でも弾くが、
+    // その場で理由が出る方が店長には分かりやすい）。
+    const wish = draftWishFor(date, name);
+    const next = { start: cell.start, end: cell.end };
+    next[field] = value;
+    const bad = badDraftTime(next, wish);
+    if (bad) {
+      setAutoShiftDraftMsg('warn', '⚠ ' + name + '：' + bad);
+      renderAutoShiftDraft(); // 入力欄を元の値に戻す
+      return;
+    }
+
+    setAutoShiftDraftMsg('', '');
     cell[field] = value;
-    if (cell.opener && !blockCoversSlot(cell, morningSlotForDate(date))) cell.opener = false;
-    recomputeDraftShortagesForDate(date);
-    renderAutoShiftDraft();
-    renderAutoShiftShortages();
+    afterDraftEdit(date);
+  }
+
+  /** 手直しした時刻が受け入れられない理由（受け入れられるなら null） */
+  function badDraftTime(next, wish) {
+    if (!AutoShift.isHHMM(next.start) || !AutoShift.isHHMM(next.end)) return '時刻の形が正しくありません';
+    if (next.end <= next.start) return '終了が開始より後になっていません';
+    if (!wish || wish.off || !wish.start || !wish.end) return '希望が出ていないので時刻は入れられません';
+    if (next.start < wish.start || next.end > wish.end) {
+      return '本人の希望（' + wish.start + '-' + wish.end + '）の外には出せません';
+    }
+    return null;
   }
 
   function toggleDraftOff(date, name) {
@@ -752,14 +807,20 @@
     if (!cell) return; // na セル（ソルバーが触っていない）は切替対象にしない
 
     if (cell.off) {
-      const seed = seedTimesForFlip(date, name);
-      dayAssign[name] = { start: seed.start, end: seed.end, opener: false, reasons: [] };
+      // 休 → 勤務に戻せるのは、本人が時間帯の希望を出している場合だけ。
+      // 元の希望が排休（または空白）なら、勤務にするのは「出勤不可の人を
+      // 入れる」ことになるので断る。
+      const wish = draftWishFor(date, name);
+      if (!wish || wish.off || !wish.start || !wish.end) {
+        setAutoShiftDraftMsg('warn', '⚠ ' + name + ' はこの日「排休」なので、勤務には戻せません。');
+        return;
+      }
+      setAutoShiftDraftMsg('', '');
+      dayAssign[name] = { start: wish.start, end: wish.end, opener: false, reasons: [] };
     } else {
       dayAssign[name] = { off: true };
     }
-    recomputeDraftShortagesForDate(date);
-    renderAutoShiftDraft();
-    renderAutoShiftShortages();
+    afterDraftEdit(date);
   }
 
   /**
@@ -788,7 +849,10 @@
       const currentIdx = eligible.indexOf(name);
       const nextIdx = currentIdx === -1 ? 0 : (currentIdx + 1) % eligible.length;
       dayAssign[eligible[nextIdx]].opener = true;
-    } // 回す相手がいない：誰も立てないまま抜ける
+      draft.openers[date] = eligible[nextIdx];
+    } else {
+      draft.openers[date] = null; // 回す相手がいない：誰も立てないまま抜ける
+    }
 
     recomputeDraftShortagesForDate(date);
   }
@@ -806,6 +870,7 @@
         const cls = w === 6 ? 'sat' : (w === 0 ? 'sun' : '');
         return `<th class="${cls}">${fmtMD(d)}<br><span class="th-dow">${DOW_ZH[w]}</span></th>`;
       }).join('') +
+      `<th class="total-col">時數</th>` +
       `<th class="total-col">採用率</th>`;
     table.appendChild(thead);
 
@@ -891,6 +956,12 @@
       });
 
       const stat = statByName[person.name];
+
+      const hoursTd = document.createElement('td');
+      hoursTd.className = 'total-col';
+      hoursTd.textContent = stat ? (Math.round(stat.minutes / 6) / 10).toFixed(1) : '—';
+      tr.appendChild(hoursTd);
+
       const rateTd = document.createElement('td');
       rateTd.className = 'total-col';
       const before = stat && typeof stat.rateBefore === 'number' ? stat.rateBefore + '%' : '—';
@@ -908,20 +979,36 @@
     const shortages = (draft && draft.shortages || []).slice().sort(function (a, b) {
       return a.date.localeCompare(b.date) || a.from.localeCompare(b.from);
     });
+    // 上限超過は「人が足りない」とは別の警告（最低人數を満たすために
+    // plan どおり上限を無視した結果）なので、不足の後ろにまとめて出す。
+    const warnings = (draft && draft.warnings || []).slice().sort(function (a, b) {
+      return a.date.localeCompare(b.date) || a.name.localeCompare(b.name);
+    });
 
-    if (!shortages.length) {
+    if (!shortages.length && !warnings.length) {
       box.innerHTML = '<p class="as-shortage-ok">✓ 目前沒有人力不足的時段</p>';
       return;
     }
 
-    box.innerHTML = shortages.map(function (s) {
-      const d = dateObjFor(s.date);
-      const label = `${fmtMD(d)}(${DOW_ZH[d.getDay()]})`;
-      const text = s.openerMissing
-        ? `⚠ ${label} 沒有人可以開早班`
-        : `⚠ ${label} ${s.from}-${s.to} ${s.need - s.have}人不足`;
+    function dayLabel(date) {
+      const d = dateObjFor(date);
+      return `${fmtMD(d)}(${DOW_ZH[d.getDay()]})`;
+    }
+
+    const rows = shortages.map(function (s) {
+      let text;
+      if (s.openerMissing) text = `⚠ ${dayLabel(s.date)} 沒有人可以開早班`;
+      else if (s.seniorShort) text = `⚠ ${dayLabel(s.date)} ${s.from}-${s.to} 資深人力少 ${s.need - s.have} 人`;
+      else text = `⚠ ${dayLabel(s.date)} ${s.from}-${s.to} ${s.need - s.have}人不足`;
       return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
-    }).join('');
+    }).concat(warnings.map(function (w) {
+      const text = w.kind === 'weeklyMax'
+        ? `⚠ ${dayLabel(w.date)} ${w.name} 超過每週上限 ${w.limit}h（目前 ${w.actual}h）`
+        : `⚠ ${dayLabel(w.date)} ${w.name} 超過連續上班上限 ${w.limit} 天（目前 ${w.actual} 天）`;
+      return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
+    }));
+
+    box.innerHTML = rows.join('');
   }
 
   $('autoShiftGenerateBtn').onclick = function () {
@@ -930,18 +1017,37 @@
       return;
     }
 
-    state.autoShiftDraft = AutoShift.buildDraft({
-      dates: state.days.map(ymd),
-      wishes: buildAutoShiftWishes(),
+    const dates = state.days.map(ymd);
+    const wishes = buildAutoShiftWishes();
+    const draft = AutoShift.buildDraft({
+      dates: dates,
+      wishes: wishes,
       needs: state.autoShift.needs,
       staff: state.autoShift.staff,
       pairs: state.autoShift.pairs,
       fairness: state.autoShift.fairness,
       weights: state.autoShift.weights,
     });
+    // 草案は「どの週の・どの希望から作ったか」を自分で抱える。週を移動しても
+    // 取り違えないため（移動時には破棄するが、套用の直前にも突き合わせる）。
+    draft.dates = dates;
+    draft.wishes = wishes;
+    state.autoShiftDraft = draft;
 
     $('autoShiftTarget').textContent = weekRangeLabel();
-    setAutoShiftDraftMsg('', '');
+    // 既に套用した週は、セルの文字が確定内容に置き換わっている＝それを
+    // 「希望」として読んでしまう。元の希望は `自動排班紀錄` にしか無い。
+    const applied = (state.autoShift.appliedDates || []).filter(function (d) {
+      return dates.indexOf(d) !== -1;
+    });
+    if (applied.length) {
+      setAutoShiftDraftMsg('warn',
+        '⚠ この週は既に套用済みです（' + applied.length + '日ぶん）。セルの文字は確定内容に' +
+        '置き換わっているので、この草案はそれを希望として扱っています。元の希望は' +
+        '試算表の「自動排班紀錄」にあります。やり直すなら先に「復原」してください。');
+    } else {
+      setAutoShiftDraftMsg('', '');
+    }
     $('autoShiftDraftArea').style.display = '';
     renderAutoShiftDraft();
     renderAutoShiftShortages();
@@ -958,6 +1064,14 @@
       return;
     }
     if (!state.autoShiftDraft) return; // 草案が無ければ押せないはずだが、念のため
+
+    // 草案が作られた週と、いま表示している週が一致していることを確かめる。
+    // ずれていたら別の週のセルに書き込んでしまう。
+    const shown = state.days.map(ymd).join(',');
+    if ((state.autoShiftDraft.dates || []).join(',') !== shown) {
+      setAutoShiftDraftMsg('warn', '⚠ 草案は別の週のものです。もう一度「草案を作る」から始めてください。');
+      return;
+    }
 
     if (!confirm('套用後，確定的班表會立即出現在員工的「今週のシフト」頁面，確定要套用嗎？')) return;
 

@@ -575,6 +575,7 @@
   }
 
   const api = {
+    DEFAULT_STAFF: DEFAULT_STAFF,
     buildDraft: buildDraft,
     recomputeShortagesForDate: recomputeShortagesForDate,
     recomputeStats: recomputeStats,

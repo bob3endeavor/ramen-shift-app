@@ -131,6 +131,9 @@
       <div class="as-draft-bar">
         <button class="btn-primary" id="autoShiftGenerateBtn">🤖 自動排班（草案を作る）</button>
         <span class="as-draft-target" id="autoShiftTarget"></span>
+        <!-- 復原は草案の外に置く：套用に成功すると草案表は閉じるので、
+             この中に入れると「套用した直後に復原できない」ことになる。 -->
+        <button class="btn-link" id="autoShiftUndoBtn" style="display:none;">直前の套用を復原</button>
       </div>
       <p class="remind-msg" id="autoShiftDraftMsg"></p>
 
@@ -139,7 +142,6 @@
         <div class="as-shortages" id="autoShiftShortages"></div>
         <div class="as-draft-actions">
           <button class="btn-primary" id="autoShiftApplyBtn">試算表に套用</button>
-          <button class="btn-link" id="autoShiftUndoBtn" style="display:none;">直前の套用を復原</button>
         </div>
       </div>
 
@@ -294,8 +296,8 @@
 
 <script src="js/config.js?v=20261113"></script>
 <script src="js/demo-data.js?v=20261128"></script>
-<script src="js/auth.js?v=20261113"></script>
-<script src="js/auto-shift.js?v=20261128"></script>
-<script src="js/admin.js?v=20261128"></script>
+<script src="js/auth.js?v=20261129"></script>
+<script src="js/auto-shift.js?v=20261129"></script>
+<script src="js/admin.js?v=20261129"></script>
 </body>
 </html>

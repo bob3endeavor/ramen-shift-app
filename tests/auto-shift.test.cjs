@@ -1,6 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { buildDraft, recomputeShortagesForDate } = require('../frontend/js/auto-shift.js');
+const {
+  buildDraft, recomputeShortagesForDate, pickOpener, recomputeStats,
+} = require('../frontend/js/auto-shift.js');
 
 // 2026-11-09=一(Mon) .. 2026-11-15=日(Sun)（isoWeekday: 1=一...7=日）
 const MON = '2026-11-09';
@@ -231,4 +233,191 @@ test('recomputeShortagesForDate：排休・空は数えない', () => {
 
 test('recomputeShortagesForDate：その曜日の設定が無ければ空配列', () => {
   assert.deepEqual(recomputeShortagesForDate(MON, {}, []), []);
+});
+
+/* ============================================================
+ * 最終レビュー（Codex, gpt-6-astra）で見つかった不具合の回帰テスト。
+ * どれも「通常の操作で起きる」経路なので、落ちたら仕様が壊れている。
+ * ========================================================== */
+
+test('埋められない時段があっても、後ろの時段の探索は止めない', () => {
+  // 朝に希望者がゼロ・夕方に1人。朝で探索を打ち切ると夕方も未割当になる。
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { A: { start: '15:30', end: '21:30' } } },
+    needs: [need(1, '10:30', '15:30', 1, 1), need(1, '15:30', '21:30', 1, 1)],
+  });
+  assert.equal(out.assign[MON].A.start, '15:30');
+  assert.equal(out.assign[MON].A.end, '21:30');
+  // 朝だけが不足として残る（夕方は埋まったので不足に出ない）
+  assert.deepEqual(out.shortages.filter((s) => !s.openerMissing), [
+    { date: MON, from: '10:30', to: '15:30', need: 1, have: 0 },
+  ]);
+});
+
+test('同点の姓名順はコード単位順（実行環境のロケールに依存しない）', () => {
+  // 林(U+6797) < 王(U+738B)。localeCompare は zh-TW と en で順序が逆になり得る。
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { 王: { start: '10:30', end: '15:30' }, 林: { start: '10:30', end: '15:30' } } },
+    needs: [need(1, '10:30', '15:30', 1, 1)],
+  });
+  assert.deepEqual(Object.keys(out.assign[MON]), ['林']);
+});
+
+test('資深が足りない時段は、総人数が足りていても不足として警告する', () => {
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { J1: { start: '10:30', end: '15:30' }, J2: { start: '10:30', end: '15:30' } } },
+    needs: [need(1, '10:30', '15:30', 2, 2, 1)],
+    staff: [{ name: 'J1', skill: 2 }, { name: 'J2', skill: 2 }],
+  });
+  assert.equal(Object.keys(out.assign[MON]).length, 2); // 人数は満たしている
+  const senior = out.shortages.filter((s) => s.seniorShort);
+  assert.deepEqual(senior, [
+    { date: MON, from: '10:30', to: '15:30', need: 1, have: 0, seniorShort: true },
+  ]);
+});
+
+test('單日最多時數は切り下げる（4.25h 設定で 4.5h を割り当てない）', () => {
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { A: { start: '10:30', end: '21:30' } } },
+    needs: [need(1, '10:30', '21:30', 1, 1)],
+    staff: [{ name: 'A', dayMaxHours: 4.25 }],
+  });
+  const a = out.assign[MON].A;
+  assert.equal(a.start, '10:30');
+  assert.equal(a.end, '14:30'); // 4.0h（4.5h に切り上がらない）
+});
+
+test('希望を出していない日をはさむと連續上班日数はリセットされる', () => {
+  const out = buildDraft({
+    dates: [MON, TUE, WED],
+    wishes: {
+      [MON]: { A: { start: '10:30', end: '12:30' } },
+      [TUE]: {}, // 希望なし（出勤不可）
+      [WED]: { A: { start: '10:30', end: '12:30' } },
+    },
+    needs: [need(1, '10:30', '12:30', 0, 1), need(3, '10:30', '12:30', 0, 1)],
+    staff: [{ name: 'A', continuityMax: 1 }],
+    weights: { continuity: 0, fragment: 0 },
+  });
+  assert.ok(out.assign[MON].A, '月曜は割り当てられる');
+  assert.ok(out.assign[WED].A, '火曜を挟んだので水曜も連續上班1日目として割り当てられる');
+});
+
+test('壊れた希望時刻は候補にしない（NaN が検証を素通りしない）', () => {
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: {
+      A: { start: '25:70', end: 'あ' },
+      B: { start: 'abc', end: '15:30' }, // NaN の比較は常に false なので素通りしやすい側
+      C: { start: '10:30', end: '15:30' },
+    } },
+    needs: [need(1, '10:30', '15:30', 3, 3)],
+  });
+  assert.equal(Object.prototype.hasOwnProperty.call(out.assign[MON], 'A'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(out.assign[MON], 'B'), false);
+  assert.ok(out.assign[MON].C);
+});
+
+test('開始>=結束の需求行だけでも落ちない（試算表で直接編集された場合）', () => {
+  const mixed = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { A: { start: '10:30', end: '15:30' } } },
+    needs: [need(1, '15:30', '10:30', 1, 1), need(1, '10:30', '15:30', 1, 1)],
+  });
+  assert.ok(mixed.assign[MON].A);
+
+  // 逆順の行しか無い日（負の長さの配列を作ると例外になる）
+  const onlyBad = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { A: { start: '10:30', end: '15:30' } } },
+    needs: [need(1, '15:30', '10:30', 1, 1)],
+  });
+  assert.deepEqual(onlyBad.assign[MON], {});
+  assert.deepEqual(onlyBad.shortages, []);
+});
+
+test('重なった需求行は人數の大きい方を採る（先頭行だけ見ない）', () => {
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: {
+      A: { start: '10:30', end: '15:30' },
+      B: { start: '10:30', end: '15:30' },
+      C: { start: '10:30', end: '15:30' },
+    } },
+    needs: [need(1, '10:30', '15:30', 1, 1), need(1, '10:30', '15:30', 3, 3)],
+  });
+  assert.equal(Object.keys(out.assign[MON]).length, 3);
+});
+
+test('最低人數のために上限を超えた割当は warnings に出る', () => {
+  const out = buildDraft({
+    dates: [MON, TUE],
+    wishes: {
+      [MON]: { A: { start: '10:30', end: '15:30' } },
+      [TUE]: { A: { start: '10:30', end: '15:30' } },
+    },
+    needs: [need(1, '10:30', '15:30', 1, 1), need(2, '10:30', '15:30', 1, 1)],
+    staff: [{ name: 'A', weeklyMaxHours: 5, continuityMax: 1 }],
+  });
+  // 最低人數パスは上限を無視して埋める（plan どおり）。黙って超えないよう警告を出す。
+  assert.ok(out.assign[TUE].A, '最低人數は満たす');
+  assert.ok(out.warnings.some((w) => w.name === 'A' && w.kind === 'weeklyMax' && w.date === TUE));
+  assert.ok(out.warnings.some((w) => w.name === 'A' && w.kind === 'continuityMax' && w.date === TUE));
+});
+
+// ---- pickOpener / blockCoversSlot：開早担当の判定を1箇所に寄せる ----
+
+test('pickOpener：朝の時段に重なっていれば、朝イチの時刻を跨いでいなくても候補になる', () => {
+  const dayAssign = {
+    A: { start: '14:00', end: '18:00' }, // 朝の時段(10:30-15:30)に重なる
+    B: { start: '15:30', end: '21:30' }, // 重ならない
+  };
+  const needs = [need(1, '10:30', '15:30', 1, 1), need(1, '15:30', '21:30', 1, 1)];
+  assert.equal(pickOpener(MON, dayAssign, needs, [{ name: 'A', skill: 1 }, { name: 'B', skill: 5 }], []), 'A');
+});
+
+test('pickOpener：能力値が同じなら採用率の赤字が大きい人 → 姓名順（コード単位）', () => {
+  const dayAssign = { 王: { start: '10:30', end: '15:30' }, 林: { start: '10:30', end: '15:30' } };
+  const needs = [need(1, '10:30', '15:30', 2, 2)];
+  // 採用率も同じなら姓名のコード単位順
+  assert.equal(pickOpener(MON, dayAssign, needs, [], []), '林');
+  // 王 の採用率が平均より低ければ 王
+  assert.equal(pickOpener(MON, dayAssign, needs, [], [
+    { name: '王', rate: 40, wishMinutes: 600, confirmedMinutes: 240 },
+    { name: '林', rate: 90, wishMinutes: 600, confirmedMinutes: 540 },
+  ]), '王');
+});
+
+test('pickOpener：朝に誰も居なければ null、排休は候補にしない', () => {
+  const needs = [need(1, '10:30', '15:30', 1, 1)];
+  assert.equal(pickOpener(MON, { A: { off: true } }, needs, [], []), null);
+  assert.equal(pickOpener(MON, {}, needs, [], []), null);
+});
+
+// ---- recomputeStats：手直し後の時數と採用率（STEP5 の「その場で再計算」） ----
+
+test('recomputeStats：手直し後の assign から時數と採用率(前→後)を出す', () => {
+  const wishes = { [MON]: { A: { start: '10:30', end: '15:30' } } }; // 希望 5h=300分
+  const fairness = [{ name: 'A', rate: 50, wishMinutes: 600, confirmedMinutes: 300 }];
+
+  const full = recomputeStats({ dates: [MON], wishes: wishes, fairness: fairness,
+    assign: { [MON]: { A: { start: '10:30', end: '15:30' } } } });
+  assert.deepEqual(full.perPerson, [{ name: 'A', minutes: 300, rateBefore: 50, rateAfter: 66.7 }]);
+  assert.equal(full.shopMinutes, 300);
+
+  // 全部「休」にすると、確定時數は増えないが希望は残るので採用率は下がる
+  const none = recomputeStats({ dates: [MON], wishes: wishes, fairness: fairness,
+    assign: { [MON]: { A: { off: true } } } });
+  assert.deepEqual(none.perPerson, [{ name: 'A', minutes: 0, rateBefore: 50, rateAfter: 33.3 }]);
+  assert.equal(none.shopMinutes, 0);
+});
+
+test('recomputeStats：希望も確定も無い週でも落ちない', () => {
+  const out = recomputeStats({ dates: [MON], wishes: {}, fairness: [], assign: {} });
+  assert.deepEqual(out.perPerson, []);
+  assert.equal(out.shopMinutes, 0);
 });

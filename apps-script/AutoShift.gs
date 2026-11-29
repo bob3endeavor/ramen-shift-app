@@ -39,6 +39,11 @@ const AUTO_SHIFT_LOG_HEADER = ['批次ID', '套用時間', '日期', '姓名', '
 
 const AUTO_SHIFT_SHEET_NOTE = '此分頁為 AI 自動排班的設定/紀錄，可直接在試算表上編輯，與正式排班分頁無關';
 
+/** 紀錄の「採用狀態」に入れる、復原済みの印。undoAutoShift_ がこれを書き、
+ *  採用率の計算（readAutoShiftLogByDateName_）はこの行の「新內容」を
+ *  確定として数えない——取り消した套用の結果が公平性に残り続けないように。 */
+const AUTO_SHIFT_LOG_UNDONE = '已復原';
+
 /* ------------------------------------------------------------
  * 套用（確定）時に塗る背景色。plan の確定色table由来の固定値——
  * スタイルの選択ではなく、cellColorStatus_ の判定（Code.gs）と
@@ -95,11 +100,12 @@ function autoShiftSheet_(name, header, createIfMissing) {
 
 /**
  * 初めて作るときだけ、営業時間に合わせた初期の必要人數を流し込む。
- * 星期は 1=一...6=六、7=日（ISO 週番号）。dayMax（frontend/js/app.js:68）は
- * 土曜だけ閉店 22:00・他の曜日は 21:30 なので、延長するのは星期6だけ
- * （Context の「閉店は平日21:30／土曜22:00」が実際の挙動と一致する側。
- * 同じ段落内の「週末」という表現は土日まとめての言い回しであって、
- * 時刻そのものは dayMax に合わせる — plan 内の表記ゆれに対するルーリング）。
+ * 星期は 1=一...6=六、7=日（ISO 週番号）。
+ *
+ * 人数は plan のとおり「平日」と「週末（土・日）」で分ける。閉店時刻だけは
+ * dayMax（frontend/js/app.js:68）に合わせる——土曜 22:00、日曜は他の曜日と
+ * 同じ 21:30（plan 内の「閉店は平日21:30／土曜22:00」が実際の挙動と一致する側。
+ * 日曜は閉店が早いだけで、客入りが平日並みという意味ではないので人数は週末の値）。
  */
 const AUTO_SHIFT_NEEDS_DEFAULT_ROWS = (function () {
   function hhmm_(h, m) { return pad2_(h) + ':' + pad2_(m); }
@@ -116,11 +122,17 @@ const AUTO_SHIFT_NEEDS_DEFAULT_ROWS = (function () {
     [15, 30, 17, 30, 2, 3, 0],
     [17, 30, 22, 0, 3, 4, 0],
   ];
+  const sundaySlots = [
+    [10, 30, 15, 30, 3, 4, 0],
+    [15, 30, 17, 30, 2, 3, 0],
+    [17, 30, 21, 30, 3, 4, 0],
+  ];
   const rows = [];
-  [1, 2, 3, 4, 5, 7].forEach(function (weekday) {
+  [1, 2, 3, 4, 5].forEach(function (weekday) {
     weekdaySlots.forEach(function (h) { rows.push(row_(weekday, h)); });
   });
   saturdaySlots.forEach(function (h) { rows.push(row_(6, h)); });
+  sundaySlots.forEach(function (h) { rows.push(row_(7, h)); });
   rows.sort(function (a, b) { return a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0); });
   return rows;
 })();
@@ -268,6 +280,18 @@ function writeAutoShiftRows_(sh, header, rows2d) {
  * 抜けているケースも「無効」として自然に拾える）
  * ---------------------------------------------------------- */
 
+/**
+ * 自由入力（姓名・備註）の受け入れ検証。先頭が = の文字列を setValues に
+ * 渡すと**数式として**保存され、入れた文字列と読み戻す文字列が変わってしまう
+ * （姓名なら名簿と一致しなくなる）。黙って書き換えるより、断って
+ * 店長に直してもらう方が分かりやすいので、ここで弾く。
+ */
+function autoShiftFreeText_(raw, maxLen) {
+  const s = String(raw == null ? '' : raw).trim();
+  if (s.charAt(0) === '=') return null; // 数式になってしまう
+  return s.slice(0, maxLen || 200);
+}
+
 /** normIntInRange_ の小数対応版（時數は 32.5 のような値を取るため） */
 function normNumInRange_(raw, min, max) {
   if (raw === undefined || raw === null || String(raw).trim() === '') return null;
@@ -289,6 +313,8 @@ function validateAutoShiftNeedsRow_(r) {
   if (!idealCount || !idealCount.ok || idealCount.value < minCount.value) return null;
   const seniorCount = normIntInRange_(r.seniorCount, 0, 50);
   if (!seniorCount || !seniorCount.ok || seniorCount.value > idealCount.value) return null;
+  const noteText = autoShiftFreeText_(r.note, 200);
+  if (noteText === null) return null;
   return {
     weekday: weekday.value,
     start: normTime_(r.start),
@@ -296,13 +322,13 @@ function validateAutoShiftNeedsRow_(r) {
     minCount: minCount.value,
     idealCount: idealCount.value,
     seniorCount: seniorCount.value,
-    note: String(r.note == null ? '' : r.note).trim().slice(0, 200),
+    note: noteText,
   };
 }
 
 function validateAutoShiftStaffRow_(r) {
   r = r || {};
-  const name = String(r.name == null ? '' : r.name).trim();
+  const name = autoShiftFreeText_(r.name, 100);
   if (!name) return null;
   const skill = normIntInRange_(r.skill, 1, 5);
   if (!skill || !skill.ok) return null;
@@ -330,8 +356,8 @@ function validateAutoShiftStaffRow_(r) {
 
 function validateAutoShiftPairRow_(r) {
   r = r || {};
-  const nameA = String(r.nameA == null ? '' : r.nameA).trim();
-  const nameB = String(r.nameB == null ? '' : r.nameB).trim();
+  const nameA = autoShiftFreeText_(r.nameA, 100);
+  const nameB = autoShiftFreeText_(r.nameB, 100);
   if (!nameA || !nameB || nameA === nameB) return null;
   if (r.type !== '優先' && r.type !== '避免') return null;
   const weight = normNumInRange_(r.weight, 0, 100);
@@ -363,6 +389,99 @@ function validateAutoShiftApplyEntry_(dateStr, entry) {
   if (toMin_(entry.start) < toMin_(AUTO_SHIFT_OPEN_TIME)) return null;
   if (toMin_(entry.end) > toMin_(autoShiftDayMax_(dateStr))) return null;
   return { off: false, start: normTime_(entry.start), end: normTime_(entry.end), opener: !!entry.opener };
+}
+
+/**
+ * 套用する日付の集合そのものの検証。画面は必ず「表示している1週間」を送るが、
+ * ここは /exec を直接叩かれる口なので、別の週・実在しない日・何十日ぶんを
+ * まとめて書き込まれないことを確かめる。
+ *
+ * - 'YYYY-MM-DD' の形で、しかも実在する日付（2026-11-31 は Date が
+ *   12-01 に丸めるので、往復させて確かめる）
+ * - 同じ ISO 週（月曜起点）に収まっていること＝最大7日・年も自動的に固定
+ */
+function autoShiftRealDate_(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  return dt;
+}
+
+function validateAutoShiftDates_(dates) {
+  if (!dates.length) return { ok: true };
+  if (dates.length > 7) return { ok: false, error: 'too_many_dates' };
+  let monday = null;
+  for (let i = 0; i < dates.length; i++) {
+    const dt = autoShiftRealDate_(dates[i]);
+    if (!dt) return { ok: false, error: 'bad_date' };
+    const mon = isoDateStr_(isoMonday_(dt));
+    if (monday === null) monday = mon;
+    else if (mon !== monday) return { ok: false, error: 'dates_span_weeks' };
+  }
+  return { ok: true };
+}
+
+/**
+ * 1日ぶんの開早担当の検証：立てられるのは1人までで、その人は
+ * 朝イチの時段（`自動排班需求` のその曜日で最も早い時段）にかかっていること。
+ * 画面はそう作ってあるが、ここを素通りさせると夕方だけの人に黄色（＝開早担当）
+ * が付き、色の意味が崩れる。
+ */
+function validateAutoShiftOpeners_(dateStr, dayAssign, needs) {
+  const weekday = isoWeekdayOfDate_(parseISO_(dateStr));
+  const slots = (needs || [])
+    .filter(function (n) {
+      return n.weekday === weekday && isHHMM_(n.start) && isHHMM_(n.end) && toMin_(n.end) > toMin_(n.start);
+    })
+    .sort(function (a, b) { return toMin_(a.start) - toMin_(b.start); });
+  const morning = slots.length ? slots[0] : null;
+
+  const openers = Object.keys(dayAssign).filter(function (name) {
+    const e = dayAssign[name];
+    return e && !e.off && e.opener;
+  });
+  if (openers.length > 1) return { ok: false, error: 'too_many_openers', name: openers[1] };
+  if (!openers.length) return { ok: true };
+  if (!morning) return { ok: false, error: 'opener_without_morning_slot', name: openers[0] };
+
+  const e = dayAssign[openers[0]];
+  const covers = toMin_(e.start) < toMin_(morning.end) && toMin_(morning.start) < toMin_(e.end);
+  if (!covers) return { ok: false, error: 'opener_not_in_morning', name: openers[0] };
+  return { ok: true };
+}
+
+/** 'YYYY-MM-DD' の Date → 1(一)〜7(日)。needs の星期と同じ番号づけ */
+function isoWeekdayOfDate_(d) {
+  const js = d.getDay();
+  return js === 0 ? 7 : js;
+}
+
+/**
+ * そのセルに書いてよい内容かを、**本人の希望**と突き合わせる。
+ *
+ * 希望の正解は2系統：`自動排班紀錄` にこの日付+姓名の行があればその「當時希望」
+ * （套用でセルの文字は確定内容に置き換わっているので、紀錄にしか本人の希望が
+ * 残っていない）。無ければ今のセルの文字。
+ *
+ * - 希望が空白（読めない）→ 何も書かない。空白セルは埋めない、というこの機能の
+ *   ハード要件。画面の「休」ボタンや加工した POST で破れてはいけない。
+ * - 希望が排休 → 勤務は書けない（排休は出勤不可）。排休のまま確定するのは可。
+ * - 希望が時間帯 → その範囲内の勤務だけ。希望が通らなかった結果としての
+ *   排休（灰）は許す（それが公平性指標の分子0のケース）。
+ */
+function autoShiftWishFor_(cellText, logHit) {
+  const wishText = logHit && logHit.wishText ? logHit.wishText : cellText;
+  return parseShiftCell_(wishText);
+}
+
+function autoShiftEntryFitsWish_(parsed, wish) {
+  if (!wish) return false;            // 希望が空白：触らない
+  if (parsed.off) return true;        // 排休で確定するのは希望が何であれ許す
+  if (wish.off) return false;         // 排休の希望に勤務は入れない
+  return toMin_(parsed.start) >= toMin_(wish.start) && toMin_(parsed.end) <= toMin_(wish.end);
 }
 
 /* ------------------------------------------------------------
@@ -469,7 +588,13 @@ function readAutoShiftLogByDateName_() {
     const date = String(r[2] || '').trim();
     const name = String(r[3] || '').trim();
     if (!date || !name) return;
-    map[date + '|' + name] = { appliedText: String(r[6] || ''), wishText: String(r[7] || '') };
+    // 復原済みの行は「當時希望」だけを残し、「新內容」は無かったことにする。
+    // セルは元に戻っているので、確定時數は今のセルから読むのが正しい。
+    const undone = String(r[8] || '').trim() === AUTO_SHIFT_LOG_UNDONE;
+    map[date + '|' + name] = {
+      appliedText: undone ? '' : String(r[6] || ''),
+      wishText: String(r[7] || ''),
+    };
   });
   return map;
 }
@@ -487,7 +612,7 @@ function autoShiftFairnessStats_() {
       const cell = week.byDateName[dateName];
       const name = dateName.slice(dateName.indexOf('|') + 1);
       const logHit = logMap[dateName];
-      const wishText = logHit ? logHit.wishText : cell.cellText;
+      const wishText = (logHit && logHit.wishText) ? logHit.wishText : cell.cellText;
 
       const wishShift = parseShiftCell_(wishText);
       if (!wishShift || wishShift.off) return; // 希望そのものが排休／空白なら除外
@@ -496,7 +621,7 @@ function autoShiftFairnessStats_() {
 
       let confirmedMin = 0;
       if (cell.status === 'confirmed') {
-        const appliedText = logHit ? logHit.appliedText : cell.cellText;
+        const appliedText = (logHit && logHit.appliedText) ? logHit.appliedText : cell.cellText;
         const appliedShift = parseShiftCell_(appliedText);
         confirmedMin = (appliedShift && !appliedShift.off) ? shiftMinutes_(appliedShift) : 0;
       }
@@ -615,28 +740,43 @@ function applyAutoShift_(who, body) {
   assertAutoShiftColors_();
 
   const assign = (body && body.assign && typeof body.assign === 'object') ? body.assign : {};
-  const dates = Object.keys(assign);
+  const dates = Object.keys(assign).sort(); // 決定性：書き込む順を入力のキー順に左右されない
 
-  // 1. 検証のみのパス：1セルでも失敗したら、何も書かずに即座に返す。
+  // 1. 日付そのものの検証（実在する日・同じ1週間・最大7日）。
+  const dateCheck = validateAutoShiftDates_(dates);
+  if (!dateCheck.ok) return jsonOut_({ ok: false, error: dateCheck.error, date: '', name: '' });
+
+  const needs = readAutoShiftNeeds_();
+
+  // 2. 形の検証：1セルでも失敗したら、何も書かずに即座に返す。
   for (let di = 0; di < dates.length; di++) {
     const date = dates[di];
     const loc = locateDate_(date);
     if (!loc) return jsonOut_({ ok: false, error: 'sheet_or_date_not_found', date: date, name: '' });
 
     const roster = getRoster_(loc.sheet);
-    const names = Object.keys(assign[date] || {});
+    const dayAssign = assign[date] || {};
+    const names = Object.keys(dayAssign);
     for (let ni = 0; ni < names.length; ni++) {
       const name = names[ni];
       if (!roster.some(function (p) { return p.name === name; })) {
         return jsonOut_({ ok: false, error: 'staff_not_found', date: date, name: name });
       }
-      if (!validateAutoShiftApplyEntry_(date, assign[date][name])) {
+      if (!validateAutoShiftApplyEntry_(date, dayAssign[name])) {
         return jsonOut_({ ok: false, error: 'bad_entry', date: date, name: name });
       }
     }
+    const openerCheck = validateAutoShiftOpeners_(date, dayAssign, needs);
+    if (!openerCheck.ok) {
+      return jsonOut_({ ok: false, error: openerCheck.error, date: date, name: openerCheck.name || '' });
+    }
   }
 
-  // 2. 全件が通ったので、ロック内でまとめて書く（setAutoShiftConfig_ と同じ流儀）。
+  // 3. ロックを取ってから、セルの現状を読む → 希望と突き合わせる →
+  //    **紀錄を先に確定させてから** グリッドを書く。
+  //    紀錄より先にセルを書くと、途中の日や紀錄の書き込みで失敗したときに
+  //    「上書きされたのに元の希望と色がどこにも残っていない」状態になり、
+  //    復原できなくなる（plan の「記録 → 上書き」の順はそのためにある）。
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return jsonOut_({ ok: false, error: 'busy_try_again' });
   try {
@@ -644,24 +784,26 @@ function applyAutoShift_(who, body) {
     const appliedAt = Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
     const logMap = readAutoShiftLogByDateName_();
     const logRows = [];
+    const writes = []; // [{sheet, col, rowIdx, content, color}]
 
-    dates.forEach(function (date) {
+    for (let di = 0; di < dates.length; di++) {
+      const date = dates[di];
       const dayAssign = assign[date] || {};
-      if (!Object.keys(dayAssign).length) return; // この日付は誰も触っていない：読み書きごと省く
+      if (!Object.keys(dayAssign).length) continue; // この日付は誰も触っていない
 
       const loc = locateDate_(date);
+      if (!loc) return jsonOut_({ ok: false, error: 'sheet_or_date_not_found', date: date, name: '' });
       const roster = getRoster_(loc.sheet);
       const range = loc.sheet.getRange(STAFF_START_ROW, loc.col, roster.length, 1);
-      // 書き換える前に、まず全員ぶんの今の内容/色を読む
-      // （触らない人の行をそのまま書き戻すのにも、触る人の「原內容/原底色」にも必要）。
       const values = range.getValues();
       const colors = range.getBackgrounds();
 
-      roster.forEach(function (person, i) {
+      for (let i = 0; i < roster.length; i++) {
+        const person = roster[i];
         const entry = dayAssign[person.name];
-        if (entry === undefined) return; // 草案が触っていないセル：絶対に埋めない
+        if (entry === undefined) continue; // 草案が触っていないセル：絶対に埋めない
 
-        const parsed = validateAutoShiftApplyEntry_(date, entry); // 検証済みなので必ず truthy
+        const parsed = validateAutoShiftApplyEntry_(date, entry); // 2 で検証済み
         const originalContent = values[i][0];
         const originalColor = colors[i][0];
 
@@ -669,7 +811,11 @@ function applyAutoShift_(who, body) {
         // 引き継ぐ（二回目以降の套用で originalContent を使うと、それは前回の
         // 套用結果であって本人の希望ではないので、公平性の履歴が壊れる）。
         const logHit = logMap[date + '|' + person.name];
-        const wishText = logHit ? logHit.wishText : originalContent;
+        const wish = autoShiftWishFor_(originalContent, logHit);
+        if (!autoShiftEntryFitsWish_(parsed, wish)) {
+          return jsonOut_({ ok: false, error: 'outside_wish', date: date, name: person.name });
+        }
+        const wishText = logHit && logHit.wishText ? logHit.wishText : originalContent;
 
         let newContent, newColor, label;
         if (parsed.off) {
@@ -686,32 +832,72 @@ function applyAutoShift_(who, body) {
           label = '確定';
         }
 
-        values[i][0] = newContent;
-        colors[i][0] = newColor;
+        writes.push({ sheet: loc.sheet, col: loc.col, rowIdx: i, content: newContent, color: newColor });
         logRows.push([batchId, appliedAt, date, person.name, originalContent, originalColor, newContent, wishText, label]);
-      });
-
-      range.setValues(values);
-      range.setBackgrounds(colors);
-    });
-
-    // 紀錄への追記は、グリッドへの書き込みとはっきり分けて1回だけ行う
-    // （日ごとのループの中で appendRow しない）。
-    if (logRows.length) {
-      const logSheet = autoShiftLogSheet_(true);
-      logSheet.getRange(logSheet.getLastRow() + 1, 1, logRows.length, AUTO_SHIFT_LOG_HEADER.length).setValues(logRows);
-
-      // この套用が実際に1件以上のセルに触れた時だけ、lastBatch を更新する。
-      // 空の套用（どの日付も誰も触っていない）で上書きすると、直前の本当の
-      // バッチの復原情報が消え、復原ボタンが使えなくなってしまう。
-      props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
+      }
     }
+
+    if (!logRows.length) {
+      // 空の套用：紀錄も lastBatch も触らない（直前の本当のバッチの
+      // 復原情報を消してしまわないため）。
+      return jsonOut_(getAutoShiftConfig_());
+    }
+
+    // 3a. 先に紀錄（これが復原の唯一の正解）。flush で確定させてから書く。
+    const logSheet = autoShiftLogSheet_(true);
+    logSheet.getRange(logSheet.getLastRow() + 1, 1, logRows.length, AUTO_SHIFT_LOG_HEADER.length).setValues(logRows);
+    SpreadsheetApp.flush();
+
+    // 3b. グリッドへの書き込みは、触った行だけを連続区間ごとにまとめる。
+    // 列を丸ごと書き戻すと、触っていない人のセル（＝その間に本人が出した
+    // 新しい希望や、跨月の鏡像欄の数式）を古い値で潰してしまう。
+    autoShiftWriteCells_(writes);
+
+    props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
+    SpreadsheetApp.flush(); // ロックを離す前に書き切る
   } finally {
     lock.releaseLock();
   }
 
-  SpreadsheetApp.flush();
   return jsonOut_(getAutoShiftConfig_());
+}
+
+/**
+ * 触ったセルだけを、分頁×列ごと・連続した行のまとまりごとに書く。
+ * セル単位の API 呼び出しは遅く、列を丸ごと書き戻すのは危ない（触っていない
+ * セルを巻き込む）——その間を取る。
+ */
+function autoShiftWriteCells_(writes) {
+  const groups = {};
+  writes.forEach(function (w) {
+    const key = w.sheet.getName() + '|' + w.col;
+    if (!groups[key]) groups[key] = { sheet: w.sheet, col: w.col, items: [] };
+    groups[key].items.push(w);
+  });
+
+  Object.keys(groups).sort().forEach(function (key) {
+    const g = groups[key];
+    g.items.sort(function (a, b) { return a.rowIdx - b.rowIdx; });
+
+    let run = null;
+    function flushRun() {
+      if (!run) return;
+      const range = g.sheet.getRange(STAFF_START_ROW + run.start, g.col, run.contents.length, 1);
+      range.setValues(run.contents.map(function (c) { return [c]; }));
+      range.setBackgrounds(run.colors.map(function (c) { return [c]; }));
+      run = null;
+    }
+    g.items.forEach(function (it) {
+      if (run && it.rowIdx === run.start + run.contents.length) {
+        run.contents.push(it.content);
+        run.colors.push(it.color);
+        return;
+      }
+      flushRun();
+      run = { start: it.rowIdx, contents: [it.content], colors: [it.color] };
+    });
+    flushRun();
+  });
 }
 
 /**
@@ -730,53 +916,62 @@ function undoAutoShift_(who, body) {
 
   const rows = logSheet.getRange(3, 1, logSheet.getLastRow() - 2, AUTO_SHIFT_LOG_HEADER.length).getValues();
   const matches = [];
-  rows.forEach(function (r) {
-    if (String(r[0] || '') === String(batchId)) {
-      matches.push({ date: String(r[2] || ''), name: String(r[3] || ''), originalContent: r[4], originalColor: r[5] });
-    }
+  rows.forEach(function (r, i) {
+    if (String(r[0] || '') !== String(batchId)) return;
+    if (String(r[8] || '').trim() === AUTO_SHIFT_LOG_UNDONE) return; // 既に復原済みの行
+    matches.push({
+      row: i + 3, date: String(r[2] || ''), name: String(r[3] || ''),
+      originalContent: r[4], originalColor: r[5],
+    });
   });
   if (!matches.length) return jsonOut_({ ok: false, error: 'batch_not_found' });
-
-  const byDate = {};
-  matches.forEach(function (m) {
-    if (!byDate[m.date]) byDate[m.date] = [];
-    byDate[m.date].push(m);
-  });
 
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return jsonOut_({ ok: false, error: 'busy_try_again' });
   try {
-    Object.keys(byDate).forEach(function (date) {
-      const loc = locateDate_(date);
-      if (!loc) return; // 分頁の構造が後から変わった等：この日付だけは諦める（既知の制約）
+    const writes = [];
+    const restoredRows = [];
+    const skipped = [];
 
+    matches.forEach(function (m) {
+      const loc = locateDate_(m.date);
+      if (!loc) { skipped.push(m.date + ' ' + m.name); return; } // 分頁の構造が変わった
       const roster = getRoster_(loc.sheet);
-      const range = loc.sheet.getRange(STAFF_START_ROW, loc.col, roster.length, 1);
-      const values = range.getValues();
-      const colors = range.getBackgrounds();
+      const idx = roster.findIndex(function (p) { return p.name === m.name; });
+      if (idx === -1) { skipped.push(m.date + ' ' + m.name); return; } // 名簿から外れた人
+      writes.push({ sheet: loc.sheet, col: loc.col, rowIdx: idx, content: m.originalContent, color: m.originalColor });
+      restoredRows.push(m.row);
+    });
 
-      byDate[date].forEach(function (m) {
-        const idx = roster.findIndex(function (p) { return p.name === m.name; });
-        if (idx === -1) return; // 既に名簿から外れた人：この人だけ諦める
-        values[idx][0] = m.originalContent;
-        colors[idx][0] = m.originalColor;
-      });
+    autoShiftWriteCells_(writes);
 
-      range.setValues(values);
-      range.setBackgrounds(colors);
+    // 戻した行には「已復原」の印を付ける。これが無いと、採用率の計算が
+    // 取り消した套用の結果（新内容）を確定として数え続けてしまう。
+    restoredRows.forEach(function (row) {
+      logSheet.getRange(row, 9).setValue(AUTO_SHIFT_LOG_UNDONE);
     });
 
     // 取り消した批次が「直前の套用」として記録されているときだけ、その印を消す
     // （UI は基本的に直前の批次しか復原させないが、念のため一致を確認する）。
     const lastBatch = readAutoShiftLastBatch_();
-    if (lastBatch && lastBatch.batchId === batchId) {
+    if (lastBatch && lastBatch.batchId === batchId && !skipped.length) {
       props_().deleteProperty(AUTO_SHIFT_LAST_BATCH_PROP);
+    }
+    SpreadsheetApp.flush(); // ロックを離す前に書き切る
+
+    // 戻せなかったセルが1つでもあれば、成功として黙らせない
+    // （lastBatch も残すので、構造を直してからもう一度復原できる）。
+    if (skipped.length) {
+      const res = getAutoShiftConfig_();
+      res.ok = false;
+      res.error = 'undo_partial';
+      res.skipped = skipped;
+      return jsonOut_(res);
     }
   } finally {
     lock.releaseLock();
   }
 
-  SpreadsheetApp.flush();
   return jsonOut_(getAutoShiftConfig_());
 }
 

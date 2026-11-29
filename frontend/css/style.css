@@ -275,19 +275,19 @@
   /* ============================================================
    * 登入 / 首次綁定 / 權限提示（gate 畫面）
    * ========================================================== */
-  .gate{ padding:26px 18px 40px; }
+  .gate{ padding:40px 18px 40px; }
   .gate-card{
     background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:14px;
-    padding:22px 20px 24px; text-align:center;
+    padding:24px 20px 24px; text-align:center;
   }
   .gate-eyebrow{
-    font-family:'DotGothic16', monospace; font-size:10.5px; letter-spacing:.22em;
-    color:var(--chili); margin:0 0 8px;
+    font-family:'DotGothic16', monospace; font-size:13px; letter-spacing:.1em;
+    color:var(--chili-dark); margin:0 0 8px; -webkit-text-stroke:.3px currentColor;
   }
   .gate-card h2{
     font-family:'Noto Serif TC', serif; font-size:19px; margin:0 0 10px; color:var(--ink);
   }
-  .gate-text{ font-size:12.5px; line-height:1.85; color:var(--ink-soft); margin:0 0 18px; }
+  .gate-text{ font-size:12.5px; line-height:1.85; color:var(--ink-soft); margin:0 0 18px; word-break:keep-all; }
   .gate-text b{ color:var(--ink); }
   .gate-text code{
     font-family:'DotGothic16', monospace; font-size:11.5px;
@@ -298,6 +298,7 @@
     font-size:11.5px; color:var(--chili-dark); font-weight:700; margin:10px 0 0; min-height:16px;
   }
   .gate .select-wrap{ text-align:left; margin-bottom:14px; }
+  .gate .btn-link{ font-size:13px; padding:16px 4px 0; }
   .gate select{
     appearance:none; -webkit-appearance:none; border:none; background:transparent;
     width:100%; font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:700;

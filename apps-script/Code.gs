@@ -411,11 +411,114 @@ function monthSheetsNewestFirst_() {
 
 const DOW_ZH_GS = ['日', '一', '二', '三', '四', '五', '六'];
 
-// 分頁の色（当月の日付欄ぶん）。跨月の鏡像欄はここを使わない
-// （見出しだけ赤、データ行は無色。MIRROR_HEADER_BG のほうを見ること）
+// 分頁の色（当月の日付欄ぶん）。跨月の鏡像欄（ensureMonthSheetOverflow_）の
+// 見出しも、同じ WEEKEND_HEADER_BG / HEADER_BG を使う（鏡像だけの特別な色は無い）。
 const HEADER_BG = '#f0ece1';     // 1〜2 列目（見出しと星期）
-const SUNDAY_BG = '#fdeaea';     // 日曜の列
-const SATURDAY_BG = '#eaf1fb';   // 土曜の列
+
+// 見出し（1・2 行目＝日付と星期）だけの土日・祝日の色（店長の指定）。
+// データ行（3 行目以降）は白のまま・無色にする（ここは色を付けない）。
+const WEEKEND_HEADER_BG = '#e06666';
+const WEEKEND_HEADER_FONT = '#000000';
+
+// 台湾の國定假日判定は Google の公開祝日カレンダーをそのまま使う
+// （毎年の手入力を避けるため）。CalendarApp で読めない場合は土日だけ
+// 赤くする（祝日判定だけ諦める。致命的には壊れない）。
+const TW_HOLIDAY_CALENDAR_ID = 'en.taiwan.official#holiday@group.v.calendar.google.com';
+
+/** [start, end) の範囲にある台湾の祝日を 'yyyy-M-d'（isoDate_ と同じ形式）の集合で返す */
+function taiwanHolidaySet_(start, end) {
+  const set = {};
+  try {
+    const cal = CalendarApp.getCalendarById(TW_HOLIDAY_CALENDAR_ID);
+    if (!cal) return set;
+    cal.getEvents(start, end).forEach(function (ev) {
+      const d = ev.isAllDayEvent() ? ev.getAllDayStartDate() : ev.getStartTime();
+      set[isoDate_(d)] = true;
+    });
+  } catch (e) {
+    Logger.log('台湾の祝日カレンダーを読めなかった（見出しは土日のみ赤くなる）：' + e);
+  }
+  return set;
+}
+
+/** 見出し（1・2 行目）の土日・祝日の列を WEEKEND_HEADER_BG に、他を HEADER_BG に塗り直す */
+function refreshHeaderWeekendHolidayColors_(sheet, year, month) {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const firstDataCol = EMAIL_COL + 1;
+  const holidaySet = taiwanHolidaySet_(new Date(year, month - 1, 1), new Date(year, month, 1));
+
+  for (let i = 0; i < daysInMonth; i++) {
+    const d = new Date(year, month - 1, i + 1);
+    const isRed = d.getDay() === 0 || d.getDay() === 6 || holidaySet[isoDate_(d)];
+    const range = sheet.getRange(1, firstDataCol + i, 2, 1);
+    if (isRed) {
+      range.setBackground(WEEKEND_HEADER_BG).setFontColor(WEEKEND_HEADER_FONT);
+    } else {
+      range.setBackground(HEADER_BG).setFontColor(null);
+    }
+  }
+}
+
+// 旧バージョンが週末に塗っていた色（移行用。他の用途の色は絶対に触らない）
+const OLD_SUNDAY_BG_ = '#fdeaea';
+const OLD_SATURDAY_BG_ = '#eaf1fb';
+
+/**
+ * データ行（3 行目以降）の日付欄のうち、**旧バージョンが週末に塗った
+ * #fdeaea・#eaf1fb そのもの**だけを白に戻す。店長が確定チェック用に
+ * 手動で塗った黄色・緑などは色が違うので一切触らない。
+ *
+ * 觸發器からは呼ばない（一度だけ手動で実行する移行処理）。セルごとに
+ * 色を見てから消すか決めるので、.setBackground(null) を範囲に一括で
+ * かけるより遅いが、他の色を巻き込んで消す事故を避けられる。
+ */
+function clearOldWeekendBg_(sheet, year, month) {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const firstDataCol = EMAIL_COL + 1;
+  const roster = getRoster_(sheet);
+  if (!roster.length) return;
+  const lastRow = STAFF_START_ROW + roster.length - 1;
+  const numRows = lastRow - STAFF_START_ROW + 1;
+
+  const range = sheet.getRange(STAFF_START_ROW, firstDataCol, numRows, daysInMonth);
+  const bgs = range.getBackgrounds();
+  let changed = 0;
+  const next = bgs.map(function (row) {
+    return row.map(function (bg) {
+      const hex = String(bg).toLowerCase();
+      if (hex === OLD_SUNDAY_BG_ || hex === OLD_SATURDAY_BG_) {
+        changed++;
+        return null;
+      }
+      return bg;
+    });
+  });
+  if (changed) range.setBackgrounds(next);
+  return changed;
+}
+
+/**
+ * clearOldWeekendBg_ を手動で実行するための引数なしラッパー
+ * （clearOldWeekendBg_ 自体は引数が要るので、Apps Script エディタの
+ * 関数選択ドロップダウンから直接は実行できない）。
+ *
+ * この試算表にある「11月排班班表」以外の排班班表分頁すべてに対して実行する
+ * （店長の指定：12月以降・1月以降も含めて全部。11月だけは直前の版本復元の
+ * 対象になった分頁なので除外）。何個のセルを戻したかを分頁ごとにログへ出す。
+ */
+function manualClearOldWeekendBg() {
+  allMonthSheets_().forEach(function (sheet) {
+    const name = sheet.getName();
+    if (/^11月/.test(name)) {
+      Logger.log(name + '：スキップ（11月は対象外）');
+      return;
+    }
+    const ym = parseMonthSheetName_(name);
+    if (!ym) return;
+    const n = clearOldWeekendBg_(sheet, ym.year, ym.month);
+    Logger.log(name + '：' + n + ' 個のセルを白に戻した');
+  });
+}
 
 /**
  * 在目前這個（新的）試算表裡建立「本月」與「下個月」的排班分頁，
@@ -550,9 +653,21 @@ function ensureUpcomingMonthSheets() {
 
   [0, 1].forEach(function (offset) {
     const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
-    const name = createMonthSheet_(ss, d.getFullYear(), d.getMonth() + 1);
-    if (name) created.push(name);
-    months.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
+    const year = d.getFullYear(), month = d.getMonth() + 1;
+    const name = createMonthSheet_(ss, year, month);
+    if (name) {
+      created.push(name);
+    } else {
+      // 既存の分頁は createMonthSheet_ の中を通らないので、ここで見出しの
+      // 土日・祝日の色を塗り直す（祝日は年によって変わるので毎週更新する）。
+      // データ行の旧・週末色の掃除（clearOldWeekendBg_）はここでは呼ばない：
+      // 店長がデータ行に手動で塗る確定チェックの色（黄色・緑など）と同じ
+      // 行範囲なので、觸發器で毎週自動実行するのは危険。一度だけ手動で
+      // 実行する（Apps Script エディタから clearOldWeekendBg_ を直接呼ぶ）。
+      const sheet = monthSheet_(year, month);
+      if (sheet) refreshHeaderWeekendHolidayColors_(sheet, year, month);
+    }
+    months.push({ year: year, month: month });
   });
 
   // 跨月の欄は「翌月の分頁が在る」ことが前提なので、分頁を作り終えてから。
@@ -591,12 +706,10 @@ function applyMonthSheetOverflow_(months) {
 const MIRROR_PROTECT_DESC = '跨月的欄位（下個月分頁的鏡像）';
 const MIRROR_FONT = '#666666';   // 鏡像のデータ行の文字色（こちらは背景を付けない）
 
-// 跨月の欄は**見出しの 1〜2 行目だけ赤**にする（店長の指定）。
-// 「ここから先は来月ぶん」の境目が、見出しを読まなくても一目で分かる。
-// データ行に休日の色を続けると赤の下に桃色が並び、どこまでが鏡像なのか
-// 分からなくなるので、3 行目から下は無色のままにする。
-const MIRROR_HEADER_BG = '#c7402c';    // 前端の --chili と同じ赤
-const MIRROR_HEADER_FONT = '#f7f1e3';  // 同 --paper。黒字だと赤地で読みづらい
+// 見出し（1〜2 行目）は普通の日と同じ見た目にする（「ここから来月ぶん」の
+// 印は付けない・店長の指定）。土日・祝日だけ WEEKEND_HEADER_BG、他は
+// HEADER_BG。データ行（3 行目から下）は無色のまま
+// （休日の色を続けるとどこまでが鏡像か分からなくなるため）。
 
 /**
  * 月末が週の途中で終わる分頁に、翌月の「日曜まで」の欄を足す。
@@ -651,22 +764,30 @@ function ensureMonthSheetOverflow_(sheet, year, month) {
   const firstCol = EMAIL_COL + daysInMonth + 1;
   const nextName = String(next.getName()).replace(/'/g, "''");
 
+  const holidaySet = taiwanHolidaySet_(new Date(year, month, 1), new Date(year, month, overflowDays + 1));
+
   const labels = [];
   const dows = [];
+  const isWeekendOrHoliday = [];
   for (let i = 0; i < overflowDays; i++) {
     const d = new Date(year, month, i + 1);     // month は 1 始まりなので翌月の 1 日から
     labels.push((d.getMonth() + 1) + '/' + d.getDate());
     dows.push(DOW_ZH_GS[d.getDay()]);
+    isWeekendOrHoliday.push(d.getDay() === 0 || d.getDay() === 6 || !!holidaySet[isoDate_(d)]);
   }
 
   // --- ヘッダー（1 行目＝日付ラベル、2 行目＝星期）---
-  // この 2 行だけ赤く塗る。毎週走る冪等な処理なので、以前の版が隣の欄から
-  // 複製してきた書式（文字色や罫線）が残らないよう、毎回明示的に置き直す。
-  sheet.getRange(1, firstCol, 2, overflowDays)
-    .setBackground(MIRROR_HEADER_BG)
-    .setFontColor(MIRROR_HEADER_FONT)
-    .setFontWeight('bold')
-    .setHorizontalAlignment('center');
+  // 普通の日と同じ見た目にする（「ここから来月ぶん」の印は付けない）。
+  // 土日・祝日は WEEKEND_HEADER_BG・黒字、他は HEADER_BG。
+  // 毎週走る冪等な処理なので、以前の版が隣の欄から複製してきた書式
+  // （文字色や罫線）が残らないよう、毎回明示的に置き直す。
+  for (let i = 0; i < overflowDays; i++) {
+    sheet.getRange(1, firstCol + i, 2, 1)
+      .setBackground(isWeekendOrHoliday[i] ? WEEKEND_HEADER_BG : HEADER_BG)
+      .setFontColor(isWeekendOrHoliday[i] ? WEEKEND_HEADER_FONT : null)
+      .setFontWeight('bold')
+      .setHorizontalAlignment('center');
+  }
 
   // 「11/1」は放っておくと試算表が**日付として解釈**してしまい、
   // ロケール次第で「2026/11/01」や「11月1日」に化けて 62px の欄に収まらない。
@@ -875,15 +996,8 @@ function createMonthSheet_(ss, year, month) {
     .setHorizontalAlignment('center')
     .setWrap(true);
 
-  // 週末上色，一眼看得出來
-  for (let i = 0; i < daysInMonth; i++) {
-    const w = new Date(year, month - 1, i + 1).getDay();
-    if (w === 0 || w === 6) {
-      sheet.getRange(1, firstDataCol + i, lastRow, 1)
-        .setBackground(w === 0 ? SUNDAY_BG : SATURDAY_BG);
-    }
-  }
-  sheet.getRange(1, firstDataCol, 2, daysInMonth).setBackground(HEADER_BG);
+  // データ行（3 行目以降）は白のまま。週末・祝日の印は見出し行だけに付ける。
+  refreshHeaderWeekendHolidayColors_(sheet, year, month);
 
   sheet.setColumnWidth(ROLE_COL, 88);
   sheet.setColumnWidth(NAME_COL, 92);
@@ -1188,6 +1302,12 @@ function lineTargetId_() { return (props_().getProperty('LINE_TARGET_ID') || '')
 function lineWebhookKey_() { return (props_().getProperty('LINE_WEBHOOK_KEY') || '').trim(); }
 function appUrl_() { return (props_().getProperty('APP_URL') || '').trim(); }
 function liffId_() { return (props_().getProperty('LIFF_ID') || '').trim(); }
+
+// 「@回報」で営業額を引くための別システム（taipei-salesreport）の連携先。
+// 鍵のプロパティ名は向こうの Secret 名と**同一**にしてある（API_TOKEN が
+// frontend/js/config.js と一致必須なのと同じ流儀。取り違えを防ぐため）。
+function reportSummaryApiUrl_() { return (props_().getProperty('REPORT_SUMMARY_API_URL') || '').trim(); }
+function reportSummaryApiKey_() { return (props_().getProperty('REPORT_SUMMARY_API_KEY') || '').trim(); }
 
 /**
  * DM から排班フォームを直接開くためのリンク。
@@ -1586,6 +1706,18 @@ function takeDayShiftCooldown_(groupId) {
 }
 
 /**
+ * 「@回報」用のクールダウン。@明天上班 とは**別枠**にする
+ * （片方を打ったせいでもう片方が黙る、という分かりにくい挙動を避ける）。
+ */
+function takeReportCooldown_(groupId) {
+  const cache = CacheService.getScriptCache();
+  const key = 'report:' + groupId;
+  if (cache.get(key)) return false;
+  cache.put(key, '1', DAY_SHIFT_COOLDOWN_SEC);
+  return true;
+}
+
+/**
  * 送らずに「@明天上班 に返す本文」をログへ出す（店主・開発者の確認用）。
  * Apps Script のエディタからこれを実行して、中身を見てから実機で試す。
  */
@@ -1796,6 +1928,11 @@ function setupLineReminder() {
     // 空文字にするとプロパティ画面で保存できなくなる（LINE_UNSET を参照）
     LINE_TARGET_ID: LINE_UNSET,
     LINE_WEBHOOK_KEY: Utilities.getUuid().replace(/-/g, ''),
+    // 「@回報」で営業額を引くための別システム（taipei-salesreport）の連携先。
+    // URL は {WORKER_ORIGIN}/api/line/report-summary、鍵は向こうの
+    // REPORT_SUMMARY_API_KEY（Secret）と同じ値を入れる。
+    REPORT_SUMMARY_API_URL: 'PASTE_REPORT_SUMMARY_API_URL',
+    REPORT_SUMMARY_API_KEY: 'PASTE_REPORT_SUMMARY_API_KEY',
     APP_URL: 'PASTE_YOUR_FRONTEND_URL',
     // 催促DMから排班フォームを直接開くため（frontend/js/config.js の LIFF_ID と同じ値）
     LIFF_ID: 'PASTE_YOUR_LIFF_ID',
@@ -1891,6 +2028,12 @@ function handleLineWebhook_(e, body) {
 /** 「@明天上班」。@ 無しの「明天上班」には反応しない（雑談への誤反応を避ける） */
 const TOMORROW_CMD_RE = /^[@＠]明天上班/;
 
+/**
+ * 「@回報」。taipei-salesreport 側の TRIGGER_PATTERN と同じ**完全一致**にする
+ * （「@回報 お疲れ様」は無反応。あちらのテストで固定済みの仕様に合わせる）。
+ */
+const REPORT_CMD_RE = /^[@＠]回報$/;
+
 function handleLineEvent_(ev) {
   const source = (ev && ev.source) || {};
 
@@ -1902,6 +2045,10 @@ function handleLineEvent_(ev) {
         '謝謝邀請，但這個官方帳號已經綁定在另一個群組了，',
         '在這裡不會回覆班表的訊息。',
         '要改成這個群組的話，請找店長重新設定。',
+        '',
+        // 班表は単一の登録群組だけだが「@回報」は店舗ごとの群組で動く。
+        // これを書かないと店長が「招いたのに何も動かない」と誤解する。
+        '（不過在這個群組傳「@回報」還是可以查今天的營業額。）',
       ].join('\n'));
       return;
     }
@@ -1909,6 +2056,7 @@ function handleLineEvent_(ev) {
       '謝謝邀請！以後忘記填希望排班的人，我會私訊提醒。',
       '',
       '在這個群組傳「@明天上班」，我會回覆明天上班的人和時段。',
+      '傳「@回報」可以查今天的營業額。',
       '想被 @ 點名的話，請從官方帳號的選單打開班表完成綁定。',
     ].join('\n'));
     return;
@@ -1925,6 +2073,11 @@ function handleLineEvent_(ev) {
 
   if (TOMORROW_CMD_RE.test(text)) {
     handleTomorrowShiftCommand_(ev, source);
+    return;
+  }
+
+  if (REPORT_CMD_RE.test(text)) {
+    handleReportCommand_(ev, source);
     return;
   }
 
@@ -1961,6 +2114,70 @@ function handleTomorrowShiftCommand_(ev, source) {
   const dateStr = tomorrowISO_();
   const list = dayShiftList_(dateStr);
   lineReplyMessage_(ev.replyToken, buildDayShiftMessage_(dateStr, list, lineUserIdMap_()));
+}
+
+/**
+ * 「@回報」への返信。その群組に紐づく店舗の、今日の営業額を別システム
+ * （taipei-salesreport）から取って返す。
+ *
+ * ⚠ **lineTargetId_() との照合は入れない。** ここが排班機能との決定的な違い。
+ * @明天上班 は班表（全員の実名と時段）を出すので単一の登録群組だけに答えるが、
+ * @回報 は店舗ごとに別の群組で使うのが前提で、LINE_TARGET_ID は単一の
+ * プロパティなので2店舗目以降を覚えられない。「その群組が正当か」は向こうが
+ * stores.line_group_id の登録有無で判定する。ここは groupId を素通しするだけ。
+ *
+ * 失敗しても群組にはエラーを出さない（既存の「雑談には一切反応しない」方針に
+ * 合わせる）。切り分けは Apps Script の実行ログに残した console.error から行う。
+ */
+function handleReportCommand_(ev, source) {
+  if (source.type !== 'group') return;   // 個人 DM には groupId が無い
+  if (!takeReportCooldown_(source.groupId)) return;
+
+  const url = reportSummaryApiUrl_();
+  const key = reportSummaryApiKey_();
+  if (!isSet_(url) || !isSet_(key)) {
+    console.error('@回報: REPORT_SUMMARY_API_URL / REPORT_SUMMARY_API_KEY が未設定');
+    return;
+  }
+
+  let res;
+  try {
+    res = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      headers: { Authorization: 'Bearer ' + key },
+      // groupId はクエリ文字列ではなくボディで渡す（向こうの observability が
+      // 有効で、クエリ文字列はリクエストログに残るため）
+      payload: JSON.stringify({ groupId: source.groupId }),
+      muteHttpExceptions: true,
+    });
+  } catch (err) {
+    console.error('@回報: 連携先の呼び出しに失敗した: ' + err);
+    return;
+  }
+
+  const code = res.getResponseCode();
+  const bodyText = String(res.getContentText() || '');
+  if (code < 200 || code >= 300) {
+    console.error('@回報: 連携先が ' + code + ' を返した: ' + bodyText.slice(0, 300));
+    return;
+  }
+
+  let body;
+  try {
+    body = JSON.parse(bodyText);
+  } catch (err) {
+    console.error('@回報: 連携先の応答が JSON ではない: ' + bodyText.slice(0, 300));
+    return;
+  }
+
+  if (!body || !body.text) {
+    // 店舗が未登録・その曜日に時段が無い、など。向こうが reason を添えてくれる。
+    console.error('@回報: テキストが返らなかった（reason: ' + (body && body.reason) + '）');
+    return;
+  }
+
+  lineReply_(ev.replyToken, body.text);
 }
 
 /**

@@ -49,6 +49,7 @@ const Auth = (function () {
     outside_wish: '本人の希望の外（または希望が出ていないセル）には書き込めません。',
     bad_date: '日付が正しくありません（実在しない日付です）。',
     dates_span_weeks: '1回の套用で複数の週にまたがる書き込みはできません。',
+    date_wrong_year: '別の年の日付は書き込めません（この試算表は年度ごとに1冊です）。',
     too_many_dates: '1回の套用は7日ぶんまでです。',
     too_many_openers: '開早擔當は1日1人までです。',
     opener_not_in_morning: '開早擔當は朝イチの時段に入っている人だけです。',

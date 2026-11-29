@@ -44,6 +44,12 @@ const AUTO_SHIFT_SHEET_NOTE = '此分頁為 AI 自動排班的設定/紀錄，�
  *  確定として数えない——取り消した套用の結果が公平性に残り続けないように。 */
 const AUTO_SHIFT_LOG_UNDONE = '已復原';
 
+/** 紀錄を書いた直後・グリッドに書く前の状態。グリッドの書き込みが途中で失敗
+ *  したら行はこのまま残る——「套用済み」として採用率に数えてしまわないよう、
+ *  この印が付いた行の「新內容」は確定として読まない（復原はできる：
+ *  原內容/原底色は既に入っているので、そのまま戻せば元の希望に戻る）。 */
+const AUTO_SHIFT_LOG_PENDING = '套用中';
+
 /* ------------------------------------------------------------
  * 套用（確定）時に塗る背景色。plan の確定色table由来の固定値——
  * スタイルの選択ではなく、cellColorStatus_ の判定（Code.gs）と
@@ -410,16 +416,34 @@ function autoShiftRealDate_(s) {
   return dt;
 }
 
-function validateAutoShiftDates_(dates) {
+function validateAutoShiftDates_(dates, now) {
   if (!dates.length) return { ok: true };
   if (dates.length > 7) return { ok: false, error: 'too_many_dates' };
+
   let monday = null;
+  const parsed = [];
   for (let i = 0; i < dates.length; i++) {
     const dt = autoShiftRealDate_(dates[i]);
     if (!dt) return { ok: false, error: 'bad_date' };
     const mon = isoDateStr_(isoMonday_(dt));
     if (monday === null) monday = mon;
     else if (mon !== monday) return { ok: false, error: 'dates_span_weeks' };
+    parsed.push(dt);
+  }
+
+  // 年も確かめる。monthSheet_（Code.gs）は年を見ず『11月排班班表』を名前だけで
+  // 探すので、別の年の日付を投げると**今年の**分頁に書き込まれてしまう。
+  // この試算表は年度ごとに1冊なので、基本は「今年」だけを許す。
+  // 例外は年をまたぐ週（月曜と日曜で年が違う週）——その週だけ隣の年も許す。
+  const year = (now || new Date()).getFullYear();
+  const mondayDate = isoMonday_(parsed[0]);
+  const sundayDate = addDays_(mondayDate, 6);
+  const weekSpansYears = mondayDate.getFullYear() !== sundayDate.getFullYear();
+  for (let i = 0; i < parsed.length; i++) {
+    const y = parsed[i].getFullYear();
+    if (y === year) continue;
+    if (weekSpansYears && (y === year - 1 || y === year + 1)) continue;
+    return { ok: false, error: 'date_wrong_year' };
   }
   return { ok: true };
 }
@@ -436,7 +460,10 @@ function validateAutoShiftOpeners_(dateStr, dayAssign, needs) {
     .filter(function (n) {
       return n.weekday === weekday && isHHMM_(n.start) && isHHMM_(n.end) && toMin_(n.end) > toMin_(n.start);
     })
-    .sort(function (a, b) { return toMin_(a.start) - toMin_(b.start); });
+    // 並べ替えは frontend の normNeedsForDay と同じ条件にする（開始→終了）。
+    // ここが片方だけ開始順だと、同じ開始時刻の時段が2行あるときに
+    // 「朝イチの時段」が画面と後端で食い違う。
+    .sort(function (a, b) { return (toMin_(a.start) - toMin_(b.start)) || (toMin_(a.end) - toMin_(b.end)); });
   const morning = slots.length ? slots[0] : null;
 
   const openers = Object.keys(dayAssign).filter(function (name) {
@@ -578,24 +605,49 @@ function autoShiftReadWeekCells_(dates) {
   return { hasAnyColor: hasAnyColor, byDateName: byDateName };
 }
 
+/**
+ * 紀錄の1行を索引に畳み込む（純関数。selfTest で検証する）。
+ *
+ * 「どちらが本人の希望か」の優先順位がここに集まっている：
+ *  - 生きている行（套用済み）：その行の「當時希望」と「新內容」が正解。
+ *    セルの文字は套用で確定内容に置き換わっているので当てにできない。
+ *  - 『已復原』『套用中』の行：セルは元の内容に戻っている（または一度も
+ *    書かれていない）ので、確定は**今のセル**から読む（appliedText を空に）。
+ *    希望も、その行より前に生きている行が無ければ今のセルから読む
+ *    ——そうしないと、復原したあとに本人が希望を直しても古い希望が勝ち続ける。
+ */
+function autoShiftFoldLogRow_(map, r) {
+  const date = String(r[2] || '').trim();
+  const name = String(r[3] || '').trim();
+  if (!date || !name) return map;
+  const key = date + '|' + name;
+  const status = String(r[8] || '').trim();
+  const dead = (status === AUTO_SHIFT_LOG_UNDONE || status === AUTO_SHIFT_LOG_PENDING);
+
+  if (dead) {
+    const prev = map[key];
+    map[key] = {
+      appliedText: '',
+      // 前に生きている行があればその希望を引き継ぐ（1回目は套用済み・
+      // 2回目を復原した、という連鎖のとき、セルには1回目の確定内容が
+      // 残っているので、セルを希望として読んではいけない）。
+      wishText: prev ? prev.wishText : '',
+      pending: status === AUTO_SHIFT_LOG_PENDING,
+    };
+    return map;
+  }
+
+  map[key] = { appliedText: String(r[6] || ''), wishText: String(r[7] || ''), pending: false };
+  return map;
+}
+
 /** `自動排班紀錄` を { 'date|姓名': {wishText, appliedText} } の索引にする（後の行ほど新しい記録） */
 function readAutoShiftLogByDateName_() {
   const sh = autoShiftLogSheet_(false);
   const map = {};
   if (!sh || sh.getLastRow() < 3) return map;
   const rows = sh.getRange(3, 1, sh.getLastRow() - 2, AUTO_SHIFT_LOG_HEADER.length).getDisplayValues();
-  rows.forEach(function (r) {
-    const date = String(r[2] || '').trim();
-    const name = String(r[3] || '').trim();
-    if (!date || !name) return;
-    // 復原済みの行は「當時希望」だけを残し、「新內容」は無かったことにする。
-    // セルは元に戻っているので、確定時數は今のセルから読むのが正しい。
-    const undone = String(r[8] || '').trim() === AUTO_SHIFT_LOG_UNDONE;
-    map[date + '|' + name] = {
-      appliedText: undone ? '' : String(r[6] || ''),
-      wishText: String(r[7] || ''),
-    };
-  });
+  rows.forEach(function (r) { autoShiftFoldLogRow_(map, r); });
   return map;
 }
 
@@ -613,6 +665,7 @@ function autoShiftAppliedDates_() {
     const date = String(r[2] || '').trim();
     if (!date) return;
     if (String(r[8] || '').trim() === AUTO_SHIFT_LOG_UNDONE) return;
+    // 『套用中』はグリッドに書けたかどうか分からない行。警告は出す側に倒す。
     set[date] = true;
   });
   return Object.keys(set).sort();
@@ -734,10 +787,10 @@ function setAutoShiftConfig_(body) {
       }));
     }
     if (Object.keys(weightsPatch).length) saveAutoShiftWeightsPatch_(weightsPatch);
+    SpreadsheetApp.flush(); // ロックを離す前に書き切る
   } finally {
     lock.releaseLock();
   }
-  SpreadsheetApp.flush();
   return { ok: true };
 }
 
@@ -804,6 +857,7 @@ function applyAutoShift_(who, body) {
     const appliedAt = Utilities.formatDate(new Date(), ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd HH:mm');
     const logMap = readAutoShiftLogByDateName_();
     const logRows = [];
+    const finalLabels = []; // logRows と同じ並びの「採用狀態」（書き切れてから入れる）
     const writes = []; // [{sheet, col, row, content, color}]
 
     for (let di = 0; di < dates.length; di++) {
@@ -853,7 +907,8 @@ function applyAutoShift_(who, body) {
         }
 
         writes.push({ sheet: loc.sheet, col: loc.col, row: person.row, content: newContent, color: newColor });
-        logRows.push([batchId, appliedAt, date, person.name, originalContent, originalColor, newContent, wishText, label]);
+        logRows.push([batchId, appliedAt, date, person.name, originalContent, originalColor, newContent, wishText, AUTO_SHIFT_LOG_PENDING]);
+        finalLabels.push(label);
       }
     }
 
@@ -863,9 +918,15 @@ function applyAutoShift_(who, body) {
       return jsonOut_(getAutoShiftConfig_());
     }
 
-    // 3a. 先に紀錄（これが復原の唯一の正解）。flush で確定させてから書く。
+    // 3a. 先に紀錄（これが復原の唯一の正解）。この時点の「採用狀態」は
+    // まだ『套用中』——グリッドに書き切れたら 3c で本当の label に差し替える。
     const logSheet = autoShiftLogSheet_(true);
-    logSheet.getRange(logSheet.getLastRow() + 1, 1, logRows.length, AUTO_SHIFT_LOG_HEADER.length).setValues(logRows);
+    const logStartRow = logSheet.getLastRow() + 1;
+    logSheet.getRange(logStartRow, 1, logRows.length, AUTO_SHIFT_LOG_HEADER.length).setValues(logRows);
+
+    // lastBatch もグリッドより先に立てる。後にすると、グリッドの書き込みで
+    // 落ちた批次が「直前の套用」として残らず、復原ボタンから戻せなくなる。
+    props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
     SpreadsheetApp.flush();
 
     // 3b. グリッドへの書き込みは、触った行だけを連続区間ごとにまとめる。
@@ -873,7 +934,10 @@ function applyAutoShift_(who, body) {
     // 新しい希望や、跨月の鏡像欄の数式）を古い値で潰してしまう。
     autoShiftWriteCells_(writes);
 
-    props_().setProperty(AUTO_SHIFT_LAST_BATCH_PROP, JSON.stringify({ batchId: batchId, appliedAt: appliedAt }));
+    // 3c. ここまで来たら全セル書けている。『套用中』を本当の label に替える
+    // （紀錄の行は 3a で連続して追記したので1回の setValues で済む）。
+    logSheet.getRange(logStartRow, 9, finalLabels.length, 1)
+      .setValues(finalLabels.map(function (l) { return [l]; }));
     SpreadsheetApp.flush(); // ロックを離す前に書き切る
   } finally {
     lock.releaseLock();

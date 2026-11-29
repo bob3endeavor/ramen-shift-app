@@ -4088,13 +4088,42 @@ function selfTest() {
   eq('実在しない日付は通さない', autoShiftRealDate_('2026-11-31'), null);
   eq('形が違う日付は通さない', autoShiftRealDate_('2026/11/30'), null);
   eq('実在する日付は通る', !!autoShiftRealDate_('2026-11-30'), true);
+  const nowFor2026 = new Date(2026, 10, 29); // 2026-11-29（検証を今日の日付に依存させない）
   eq('同じ週の日付なら通る',
-    validateAutoShiftDates_(['2026-11-09', '2026-11-15']).ok, true);
+    validateAutoShiftDates_(['2026-11-09', '2026-11-15'], nowFor2026).ok, true);
   eq('週をまたぐ日付は通さない',
-    validateAutoShiftDates_(['2026-11-15', '2026-11-16']).error, 'dates_span_weeks');
+    validateAutoShiftDates_(['2026-11-15', '2026-11-16'], nowFor2026).error, 'dates_span_weeks');
   eq('8日ぶんは通さない',
     validateAutoShiftDates_(['2026-11-09', '2026-11-10', '2026-11-11', '2026-11-12',
-      '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16']).error, 'too_many_dates');
+      '2026-11-13', '2026-11-14', '2026-11-15', '2026-11-16'], nowFor2026).error, 'too_many_dates');
+  // monthSheet_ は年を見ないので、別の年の日付は今年の分頁に当たってしまう
+  eq('別の年の日付は通さない',
+    validateAutoShiftDates_(['2027-11-09'], nowFor2026).error, 'date_wrong_year');
+  eq('年をまたぐ週だけは隣の年も通る',
+    validateAutoShiftDates_(['2026-12-28', '2027-01-03'], nowFor2026).ok, true);
+
+  // 紀錄の畳み込み（どれが「本人の希望」か／取り消した套用を確定に数えないか）
+  function logRow(date, name, orig, applied, wish, status) {
+    return ['b1', '2026-11-29 10:00', date, name, orig, '#ffffff', applied, wish, status];
+  }
+  const foldLive = autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '確定'));
+  eq('生きている行：その行の希望と新內容が正解', foldLive['2026-11-09|王'].appliedText, '11:00\n15:00');
+  eq('生きている行：當時希望も使う', foldLive['2026-11-09|王'].wishText, '11:00\n17:00');
+
+  const foldUndone = autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '已復原'));
+  eq('復原済み：新內容は確定に数えない', foldUndone['2026-11-09|王'].appliedText, '');
+  eq('復原済み：希望も今のセルから読む（古い希望が勝ち続けない）',
+    foldUndone['2026-11-09|王'].wishText, '');
+
+  const foldChain = autoShiftFoldLogRow_(
+    autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '確定')),
+    logRow('2026-11-09', '王', '11:00\n15:00', '12:00\n15:00', '11:00\n17:00', '已復原'));
+  eq('2回目を復原したら、1回目の希望を引き継ぐ', foldChain['2026-11-09|王'].wishText, '11:00\n17:00');
+  eq('2回目を復原したら、確定は今のセルから読む', foldChain['2026-11-09|王'].appliedText, '');
+
+  const foldPending = autoShiftFoldLogRow_({}, logRow('2026-11-09', '王', '11:00\n17:00', '11:00\n15:00', '11:00\n17:00', '套用中'));
+  eq('套用中（書き込み途中で落ちた）：確定に数えない', foldPending['2026-11-09|王'].appliedText, '');
+  eq('套用中：pending の印が付く', foldPending['2026-11-09|王'].pending, true);
 
   // 希望との突き合わせ（空白は埋めない・排休に勤務を入れない・希望の外に出ない）
   const wishRange = parseShiftCell_('11:00\n17:00');

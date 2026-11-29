@@ -757,6 +757,12 @@
       dates: draft.dates, assign: draft.assign,
       wishes: draft.wishes, fairness: state.autoShift.fairness,
     });
+    // 上限超過の警告は週全体を見ないと出せない（週累計・連勤）ので、
+    // 1日だけ直したときも週ぶん数え直す。生成時の警告を残すと、
+    // 休みにしても「超過」が消えないままになる。
+    draft.warnings = AutoShift.recomputeWarnings({
+      dates: draft.dates, assign: draft.assign, staff: state.autoShift.staff,
+    });
   }
 
   /** 手直しのあと、不足・開早担当・時數・採用率をまとめて描き直す */

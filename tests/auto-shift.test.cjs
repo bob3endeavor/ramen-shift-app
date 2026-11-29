@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  buildDraft, recomputeShortagesForDate, pickOpener, recomputeStats,
+  buildDraft, recomputeShortagesForDate, pickOpener, recomputeStats, recomputeWarnings,
 } = require('../frontend/js/auto-shift.js');
 
 // 2026-11-09=一(Mon) .. 2026-11-15=日(Sun)（isoWeekday: 1=一...7=日）
@@ -420,4 +420,69 @@ test('recomputeStats：希望も確定も無い週でも落ちない', () => {
   const out = recomputeStats({ dates: [MON], wishes: {}, fairness: [], assign: {} });
   assert.deepEqual(out.perPerson, []);
   assert.equal(out.shopMinutes, 0);
+});
+
+/* ---- 再レビュー（Codex, 2周目）で見つかった残り ---- */
+
+test('單日最多時數が30分未満なら、その人は割り当てない（30分だけ入れない）', () => {
+  // A だけが候補。上限 0.25h は 30 分刻みでは表せないので、丸めて 30 分入れる
+  // のではなく「その日は入れられない」が正しい（上限は上限）。
+  const out = buildDraft({
+    dates: [MON],
+    wishes: { [MON]: { A: { start: '10:30', end: '15:30' } } },
+    needs: [need(1, '10:30', '15:30', 1, 1)],
+    staff: [{ name: 'A', dayMaxHours: 0.25 }],
+  });
+  assert.deepEqual(out.assign[MON], {});
+  assert.ok(out.shortages.some((s) => s.date === MON && s.have === 0));
+});
+
+test('recomputeWarnings：手直し後の assign から上限超過を数え直す', () => {
+  const dates = [MON, TUE];
+  const staff = [{ name: 'A', weeklyMaxHours: 5, continuityMax: 1 }];
+
+  // 月・火どちらも 5h ずつ入っている状態：週10h（上限5h超過）・連勤2日（上限1日超過）
+  const both = recomputeWarnings({
+    dates: dates, staff: staff,
+    assign: {
+      [MON]: { A: { start: '10:30', end: '15:30' } },
+      [TUE]: { A: { start: '10:30', end: '15:30' } },
+    },
+  });
+  assert.ok(both.some((w) => w.name === 'A' && w.kind === 'weeklyMax' && w.date === TUE));
+  assert.ok(both.some((w) => w.name === 'A' && w.kind === 'continuityMax' && w.date === TUE));
+
+  // 火曜を「休」に直したら、どちらの警告も消える
+  const fixed = recomputeWarnings({
+    dates: dates, staff: staff,
+    assign: {
+      [MON]: { A: { start: '10:30', end: '15:30' } },
+      [TUE]: { A: { off: true } },
+    },
+  });
+  assert.deepEqual(fixed, []);
+});
+
+test('recomputeWarnings：上限が未設定（0）なら警告しない', () => {
+  const out = recomputeWarnings({
+    dates: [MON],
+    staff: [{ name: 'A', weeklyMaxHours: 0, continuityMax: 0 }],
+    assign: { [MON]: { A: { start: '10:30', end: '21:30' } } },
+  });
+  assert.deepEqual(out, []);
+});
+
+test('recomputeWarnings：buildDraft が返す warnings と同じ内容になる', () => {
+  const input = {
+    dates: [MON, TUE],
+    wishes: {
+      [MON]: { A: { start: '10:30', end: '15:30' } },
+      [TUE]: { A: { start: '10:30', end: '15:30' } },
+    },
+    needs: [need(1, '10:30', '15:30', 1, 1), need(2, '10:30', '15:30', 1, 1)],
+    staff: [{ name: 'A', weeklyMaxHours: 5, continuityMax: 1 }],
+  };
+  const draft = buildDraft(input);
+  const again = recomputeWarnings({ dates: input.dates, assign: draft.assign, staff: input.staff });
+  assert.deepEqual(again, draft.warnings);
 });

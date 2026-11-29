@@ -167,7 +167,10 @@
       // 0以下は未設定とみなす——0時間しか働けない人は候補にしない方が正しいが、
       // それは「啟用」で表すもので、ここで 30 分だけ割り当てるのは誤り。
       const maxHours = cand.dayMaxHours > 0 ? cand.dayMaxHours : DEFAULT_STAFF.dayMaxHours;
-      const maxTicks = Math.max(1, Math.floor((maxHours * 60) / TICK_MIN));
+      const maxTicks = Math.floor((maxHours * 60) / TICK_MIN);
+      // 上限が30分未満なら、丸めて30分入れるのではなく「その日は入れられない」。
+      // 上限を切り上げるのは設定を裏切ること。
+      if (maxTicks < 1) return null;
 
       let grew = true;
       while (grew) {
@@ -376,7 +379,6 @@
     const assign = {};
     const openers = {};
     const shortages = [];
-    const warnings = [];
     const state = { weeklyMinutes: {}, streak: {} };
     const seenNames = {};
 
@@ -433,22 +435,6 @@
         state.streak[name] = (state.streak[name] || 0) + 1;
         assignedNamesToday[name] = true;
         seenNames[name] = true;
-
-        // 最低人數を満たすためのパスは上限を見ない（plan のとおり）。
-        // 黙って超えると「上限」という設定が嘘になるので、超えた分は警告に出す。
-        const cfg = Object.assign({}, DEFAULT_STAFF, staffByName[name] || {});
-        if (cfg.weeklyMaxHours > 0 && state.weeklyMinutes[name] > cfg.weeklyMaxHours * 60) {
-          warnings.push({
-            date: dateStr, name: name, kind: 'weeklyMax',
-            limit: cfg.weeklyMaxHours, actual: round1(state.weeklyMinutes[name] / 60),
-          });
-        }
-        if (cfg.continuityMax > 0 && state.streak[name] > cfg.continuityMax) {
-          warnings.push({
-            date: dateStr, name: name, kind: 'continuityMax',
-            limit: cfg.continuityMax, actual: state.streak[name],
-          });
-        }
       });
       // 希望を出していない日（＝その日の辞書に居ない人）でも連続は切れる。
       // dayWishes に居る人だけリセットしていると、休みを挟んでも連勤が
@@ -461,11 +447,66 @@
     const stats = recomputeStats({
       dates: dates, assign: assign, wishes: wishes, fairness: fairnessList,
     });
+    // 警告は手直し後と同じ関数で作る（生成時だけ別計算にすると食い違う）
+    const warnings = recomputeWarnings({ dates: dates, assign: assign, staff: staffList });
 
     return {
       assign: assign, openers: openers, shortages: shortages,
       warnings: warnings, stats: stats,
     };
+  }
+
+  /**
+   * 上限超過の警告を assign から数え直す純関数。
+   * 最低人數を満たすためのパスは上限を見ない（plan のとおり）ので、超えた分は
+   * 警告で見せる。生成時も手直し後も**この関数だけ**が警告を作る
+   * （生成時の警告を残したままにすると、休みにしても警告が消えない）。
+   */
+  function recomputeWarnings(input) {
+    input = input || {};
+    const dates = input.dates || [];
+    const assign = input.assign || {};
+    const staffByName = {};
+    (input.staff || []).forEach(function (s) { if (s && s.name) staffByName[s.name] = s; });
+
+    const warnings = [];
+    const weeklyMinutes = {};
+    const streak = {};
+    const seen = {};
+
+    dates.forEach(function (dateStr) {
+      const dayAssign = assign[dateStr] || {};
+      Object.keys(dayAssign).forEach(function (name) { seen[name] = true; });
+
+      const workedToday = {};
+      Object.keys(dayAssign).sort(cmpName).forEach(function (name) {
+        const a = dayAssign[name];
+        if (!a || a.off || !isHHMM(a.start) || !isHHMM(a.end)) return;
+        const minutes = Math.max(0, toMin(a.end) - toMin(a.start));
+        if (minutes <= 0) return;
+        workedToday[name] = true;
+        weeklyMinutes[name] = (weeklyMinutes[name] || 0) + minutes;
+        streak[name] = (streak[name] || 0) + 1;
+
+        const cfg = Object.assign({}, DEFAULT_STAFF, staffByName[name] || {});
+        if (cfg.weeklyMaxHours > 0 && weeklyMinutes[name] > cfg.weeklyMaxHours * 60) {
+          warnings.push({
+            date: dateStr, name: name, kind: 'weeklyMax',
+            limit: cfg.weeklyMaxHours, actual: round1(weeklyMinutes[name] / 60),
+          });
+        }
+        if (cfg.continuityMax > 0 && streak[name] > cfg.continuityMax) {
+          warnings.push({
+            date: dateStr, name: name, kind: 'continuityMax',
+            limit: cfg.continuityMax, actual: streak[name],
+          });
+        }
+      });
+
+      Object.keys(seen).forEach(function (name) { if (!workedToday[name]) streak[name] = 0; });
+    });
+
+    return warnings;
   }
 
   /**
@@ -579,6 +620,7 @@
     buildDraft: buildDraft,
     recomputeShortagesForDate: recomputeShortagesForDate,
     recomputeStats: recomputeStats,
+    recomputeWarnings: recomputeWarnings,
     pickOpener: pickOpener,
     morningSlot: morningSlot,
     blockCoversSlot: blockCoversSlot,

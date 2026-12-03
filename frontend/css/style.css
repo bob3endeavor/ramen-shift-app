@@ -532,6 +532,9 @@ button.as-add:hover{ color:var(--chili-dark); }
 .setup-row b.ng{ color:var(--chili-dark); }
 .setup-hint{ margin-top:12px; padding-top:12px; border-top:1px solid var(--rule); }
 .setup-hint code.wrap{ word-break:break-all; }
+/* 設定が足りていない旨の一行。注記と同じ扱いにして、警告だと分かるようにする */
+.setup-hint.is-warn{ color:var(--warn); }
+.setup-hint.is-warn > .i{ float:left; margin:2px 8px 0 0; }
 
 /* ---------- 名簿 ---------- */
 .roster-list{ display:flex; flex-direction:column; gap:4px; }

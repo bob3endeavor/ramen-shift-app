@@ -229,6 +229,8 @@
       });
       $('rosterSheetLabel').textContent = '示範資料';
       renderRoster();
+      // 名單は班表のあとに入るので、ここで描き直さないと行が出ない
+      if (state.days.length) renderMatrix();
       return;
     }
 
@@ -241,6 +243,7 @@
     $('rosterSheetLabel').textContent = res.sheetName || '';
     setSheetLink(res.sheetUrl || res.spreadsheetUrl);
     renderRoster();
+    if (state.days.length) renderMatrix();
   }
 
   /** 週の範囲ラベル（週表のヘッダーと AI 自動排班の対象週表示で同じ文字列を使う） */
@@ -1285,8 +1288,9 @@
     // WEBAPP_URL の形が違うと空で返る。LINE Login が 400 になる原因なので明示する
     html += line.callbackUrl
       ? `<div class="setup-hint">LINE Login 的 callback URL：<code class="wrap">${line.callbackUrl}</code></div>`
-      : `<div class="setup-hint">Script Properties 的 <code>WEBAPP_URL</code> 是空的或格式不對，
-          LINE Login 會失敗。要填 <code>script.google.com/macros/s/…/exec</code>
+      : `<div class="setup-hint is-warn"><span class="i i-alert" aria-hidden="true"></span>Script Properties 的
+          <code>WEBAPP_URL</code> 是空的或格式不對，LINE Login 會失敗。
+          要填 <code>script.google.com/macros/s/…/exec</code>
           （不是在瀏覽器打開後網址列上的 googleusercontent 網址）。</div>`;
     if (!done) {
       html += `<div class="setup-hint">設定步驟見 <code>docs/LINE-REMINDER.md</code>。Channel access token 設好之後才能打開自動提醒。</div>`;

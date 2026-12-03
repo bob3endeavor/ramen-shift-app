@@ -10,7 +10,8 @@ const PRESETS = [
   { key: 'late', name: '晚班', start: '17:30', end: null },
   { key: 'full', name: '全班', start: '10:30', end: null },
 ];
-function dayMax(d) { return d.getDay() === 6 ? '22:00' : '21:30'; } // Saturday=6
+// frontend/js/app.js の dayMax と同じ規則（金=5・土=6 は 22:00 閉店）
+function dayMax(d) { const w = d.getDay(); return (w === 5 || w === 6) ? '22:00' : '21:30'; }
 
 test('estIncome: 60分・時薪200元 -> 200元', () => {
   assert.equal(estIncome(60, 200), 200);

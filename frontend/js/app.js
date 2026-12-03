@@ -65,7 +65,10 @@
 
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function ymd(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
-  function dayMax(d) { return d.getDay() === 6 ? '22:00' : '21:30'; } // Saturday=6
+  // 金・土だけ 22:00 閉店、ほかの曜日は 21:30（店長の指定）。Friday=5 / Saturday=6。
+  // 変えるときは apps-script/AutoShift.gs の autoShiftDayMax_ も一緒に直すこと
+  // （套用の検証がこちらと食い違うと、画面で選べる時刻が後端で弾かれる）。
+  function dayMax(d) { const w = d.getDay(); return (w === 5 || w === 6) ? '22:00' : '21:30'; }
   function toMin(str) { const [h, m] = str.split(':').map(Number); return h * 60 + m; }
   function toStr(min) { const h = Math.floor(min / 60), m = min % 60; return pad(h) + ':' + pad(m); }
   function fmtMD(d) { return `${d.getMonth() + 1}/${d.getDate()}`; }

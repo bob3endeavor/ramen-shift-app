@@ -68,12 +68,14 @@ function assertAutoShiftColors_() {
   if (cellColorStatus_(AUTO_SHIFT_COLOR_OFF) !== 'off') throw new Error('off color must read as off');
 }
 
-/** 営業時間の上限（frontend/js/app.js:68 の dayMax と同じ規則のサーバー側版）。
- *  土曜だけ22:00閉店、他の曜日は21:30。 */
+/** 営業時間の上限（frontend/js/app.js の dayMax と同じ規則のサーバー側版）。
+ *  金・土は22:00閉店、他の曜日は21:30（店長の指定）。
+ *  片方だけ直すと、画面で入れられる時刻が後端で弾かれる（または逆）。 */
 const AUTO_SHIFT_OPEN_TIME = '10:30';
 function autoShiftDayMax_(dateStr) {
   const d = parseISO_(dateStr); // 既存ヘルパー、Code.gs
-  return d.getDay() === 6 ? '22:00' : '21:30';
+  const w = d.getDay(); // 0=日...6=土
+  return (w === 5 || w === 6) ? '22:00' : '21:30';
 }
 
 // 一度に書き込める行数の保険上限（readRoster_ の MAX_STAFF_ROWS と同じ考え方）
@@ -106,12 +108,13 @@ function autoShiftSheet_(name, header, createIfMissing) {
 
 /**
  * 初めて作るときだけ、営業時間に合わせた初期の必要人數を流し込む。
- * 星期は 1=一...6=六、7=日（ISO 週番号）。
+ * 星期は 1=一...6=六、7=日（ISO 週番号）。**既にある分頁には触らない**ので、
+ * ここを変えても運用中の試算表は変わらない（店長が管理頁で直す）。
  *
- * 人数は plan のとおり「平日」と「週末（土・日）」で分ける。閉店時刻だけは
- * dayMax（frontend/js/app.js:68）に合わせる——土曜 22:00、日曜は他の曜日と
- * 同じ 21:30（plan 内の「閉店は平日21:30／土曜22:00」が実際の挙動と一致する側。
- * 日曜は閉店が早いだけで、客入りが平日並みという意味ではないので人数は週末の値）。
+ * 人数は「平日（月〜金）」と「週末（土・日）」で分ける。閉店時刻は dayMax
+ * （frontend/js/app.js）に合わせる——金・土は 22:00、ほかは 21:30。
+ * 金曜は閉店が遅いだけで人数は平日の値（店長が後から管理頁で上げられる）、
+ * 日曜は閉店が早いだけで人数は週末の値。
  */
 const AUTO_SHIFT_NEEDS_DEFAULT_ROWS = (function () {
   function hhmm_(h, m) { return pad2_(h) + ':' + pad2_(m); }
@@ -123,20 +126,26 @@ const AUTO_SHIFT_NEEDS_DEFAULT_ROWS = (function () {
     [15, 30, 17, 30, 1, 2, 0],
     [17, 30, 21, 30, 2, 3, 0],
   ];
+  const fridaySlots = [   // 人数は平日と同じ、閉店だけ 22:00
+    [10, 30, 15, 30, 2, 3, 0],
+    [15, 30, 17, 30, 1, 2, 0],
+    [17, 30, 22, 0, 2, 3, 0],
+  ];
   const saturdaySlots = [
     [10, 30, 15, 30, 3, 4, 0],
     [15, 30, 17, 30, 2, 3, 0],
     [17, 30, 22, 0, 3, 4, 0],
   ];
-  const sundaySlots = [
+  const sundaySlots = [   // 人数は週末、閉店は 21:30
     [10, 30, 15, 30, 3, 4, 0],
     [15, 30, 17, 30, 2, 3, 0],
     [17, 30, 21, 30, 3, 4, 0],
   ];
   const rows = [];
-  [1, 2, 3, 4, 5].forEach(function (weekday) {
+  [1, 2, 3, 4].forEach(function (weekday) {
     weekdaySlots.forEach(function (h) { rows.push(row_(weekday, h)); });
   });
+  fridaySlots.forEach(function (h) { rows.push(row_(5, h)); });
   saturdaySlots.forEach(function (h) { rows.push(row_(6, h)); });
   sundaySlots.forEach(function (h) { rows.push(row_(7, h)); });
   rows.sort(function (a, b) { return a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0); });

@@ -153,20 +153,36 @@ test('紀錄の畳み込み：どれが本人の希望か／取り消した套�
 });
 
 test('套用の1セル検証（営業時間・時刻の形）', () => {
+  // 2026-11-13=金 / 11-14=土 / 11-09=月
+  eqDeep('金曜は22:00まで', !!g.validateAutoShiftApplyEntry_('2026-11-13', { start: '17:30', end: '22:00' }), true);
   eqDeep('土曜は22:00まで', !!g.validateAutoShiftApplyEntry_('2026-11-14', { start: '17:30', end: '22:00' }), true);
-  eqDeep('平日は21:30まで', g.validateAutoShiftApplyEntry_('2026-11-09', { start: '17:30', end: '22:00' }), null);
+  eqDeep('木曜は21:30まで', g.validateAutoShiftApplyEntry_('2026-11-12', { start: '17:30', end: '22:00' }), null);
+  eqDeep('月曜は21:30まで', g.validateAutoShiftApplyEntry_('2026-11-09', { start: '17:30', end: '22:00' }), null);
+  eqDeep('日曜は21:30まで', g.validateAutoShiftApplyEntry_('2026-11-15', { start: '17:30', end: '22:00' }), null);
   eqDeep('開店前は通さない', g.validateAutoShiftApplyEntry_('2026-11-09', { start: '09:00', end: '12:00' }), null);
   eqDeep('終了<=開始は通さない', g.validateAutoShiftApplyEntry_('2026-11-09', { start: '12:00', end: '12:00' }), null);
   eqDeep('タグは通さない', g.validateAutoShiftApplyEntry_('2026-11-09', { start: '10:30<img src=x>', end: '12:00' }), null);
 });
 
-test('初期の必要人數（日曜は週末人数・閉店21:30）', () => {
+test('初期の必要人數（金・土は閉店22:00、土日は人数が多い）', () => {
   const rows = g.AUTO_SHIFT_NEEDS_DEFAULT_ROWS;
-  const sun = rows.filter((r) => r[0] === 7);
-  const sat = rows.filter((r) => r[0] === 6);
-  eqDeep('日曜は3時段', sun.length, 3);
-  eqDeep('日曜の朝は最低3・理想4', [sun[0][3], sun[0][4]], [3, 4]);
-  eqDeep('日曜の閉店は21:30', sun[sun.length - 1][2], '21:30');
-  eqDeep('土曜の閉店は22:00', sat[sat.length - 1][2], '22:00');
-  eqDeep('平日の朝は最低2・理想3', [rows.filter((r) => r[0] === 1)[0][3], rows.filter((r) => r[0] === 1)[0][4]], [2, 3]);
+  const byDay = (w) => rows.filter((r) => r[0] === w);
+  const closeOf = (w) => byDay(w)[byDay(w).length - 1][2];
+
+  eqDeep('7曜日ぶん × 3時段', rows.length, 21);
+  eqDeep('月〜木の閉店は21:30', [1, 2, 3, 4].map(closeOf), ['21:30', '21:30', '21:30', '21:30']);
+  eqDeep('金曜の閉店は22:00', closeOf(5), '22:00');
+  eqDeep('土曜の閉店は22:00', closeOf(6), '22:00');
+  eqDeep('日曜の閉店は21:30', closeOf(7), '21:30');
+
+  eqDeep('平日の朝は最低2・理想3', [byDay(1)[0][3], byDay(1)[0][4]], [2, 3]);
+  eqDeep('金曜の人数は平日と同じ', [byDay(5)[0][3], byDay(5)[0][4]], [2, 3]);
+  eqDeep('土曜の朝は最低3・理想4', [byDay(6)[0][3], byDay(6)[0][4]], [3, 4]);
+  eqDeep('日曜の朝も最低3・理想4（人数は週末）', [byDay(7)[0][3], byDay(7)[0][4]], [3, 4]);
+
+  // 開始時刻の昇順に並んでいること（朝イチの時段＝先頭という前提が崩れない）
+  [1, 5, 6, 7].forEach((w) => {
+    const starts = byDay(w).map((r) => r[1]);
+    eqDeep(`星期${w} は開始時刻の昇順`, starts, starts.slice().sort());
+  });
 });

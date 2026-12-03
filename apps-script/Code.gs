@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-11-29 auto-shift-review-fixes';
+const CODE_VERSION = '2026-11-29 close-2200-fri-sat';
 
 /* ============================================================
  * Script Properties
@@ -4376,6 +4376,13 @@ function selfTest() {
     }, openerNeeds).error, 'too_many_openers');
   eq('開早担当が居ない日はそれで通る',
     validateAutoShiftOpeners_('2026-11-09', { A: { start: '10:30', end: '15:30' } }, openerNeeds).ok, true);
+
+  // 営業時間（金・土は22:00閉店。frontend/js/app.js の dayMax と同じ規則）
+  eq('金曜は22:00まで通る', !!validateAutoShiftApplyEntry_('2026-11-13', { start: '17:30', end: '22:00' }), true);
+  eq('土曜は22:00まで通る', !!validateAutoShiftApplyEntry_('2026-11-14', { start: '17:30', end: '22:00' }), true);
+  eq('木曜に22:00は通さない', validateAutoShiftApplyEntry_('2026-11-12', { start: '17:30', end: '22:00' }), null);
+  eq('日曜に22:00は通さない', validateAutoShiftApplyEntry_('2026-11-15', { start: '17:30', end: '22:00' }), null);
+  eq('開店前は通さない', validateAutoShiftApplyEntry_('2026-11-09', { start: '09:00', end: '12:00' }), null);
 
   // 設定の自由入力：先頭が = は数式になってしまうので受けない
   eq('先頭が = の姓名は受けない', autoShiftFreeText_('=1+1', 100), null);

@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-12-03 header-holiday-colors';
+const CODE_VERSION = '2026-12-03 verify-breaker';
 
 /* ============================================================
  * Script Properties
@@ -1070,6 +1070,53 @@ function createMonthSheet_(ss, year, month) {
 /** 検証に失敗した id_token を覚えておく長さ（秒） */
 const BAD_TOKEN_CACHE_SEC = 300;
 
+/* ------------------------------------------------------------
+ * 外部の検証エンドポイントを守るブレーカー（UrlFetch の 1 日枠の保護）
+ *
+ * なぜ必要か：`API_TOKEN` は frontend/js/config.js に平文で入っていて
+ * ブラウザにも公開 repo にも出ているので、**誰でも共有トークンの関門は
+ * 通れる**。その先で id_token を偽れば（aud も GOOGLE_CLIENT_ID も公開
+ * なので、署名を見ない下見は通る）、1 リクエストごとに tokeninfo /
+ * LINE verify へ UrlFetch が 1 発出る。毎回違うトークンにすれば
+ * badKey のキャッシュも効かない。放っておくと 1 日の UrlFetch 枠を
+ * 外から削り切られ、**正規のスタッフがログインできなくなる**。
+ *
+ * 正常な運用では「下見を通ったのに外の検証が弾く」はほぼ起きない
+ * （壊れた JWT・aud 違い・期限切れは UrlFetch の前に落ちる）。だから
+ * それが短時間に何発も続いたら攻撃と見て、しばらく外へ出るのをやめる。
+ * 検証済みトークンのキャッシュ（300 秒）は生きているので、ブレーカーが
+ * 開いている間もログイン済みのスタッフはそのまま使える。
+ *
+ * 枠を使い切られて一日中死ぬより、数分の劣化で済ませるほうがまし。
+ * ---------------------------------------------------------- */
+const VERIFY_FAIL_WINDOW_SEC = 600;   // 失敗を数える窓
+const VERIFY_FAIL_LIMIT = 20;         // 窓の中でこの回数に達したら
+const VERIFY_TRIP_SEC = 600;          // この間、外への検証を止める
+const VERIFY_TRIP_KEY = 'verify_tripped';
+
+/** ブレーカーが開いているか（開いている間は外へ出ない） */
+function verifyBreakerOpen_(cache) {
+  return !!cache.get(VERIFY_TRIP_KEY);
+}
+
+/**
+ * 外の検証が「下見を通ったのに」失敗したことを数える。
+ * CacheService の読み書きは atomic ではないので取りこぼしはあるが、
+ * 攻撃のような連打では十分すぐ閾値に届く（少なめに数える方向の誤差）。
+ */
+function noteVerifyFailure_(cache) {
+  const bucket = 'verify_fail_' + Math.floor(Date.now() / (VERIFY_FAIL_WINDOW_SEC * 1000));
+  const n = Number(cache.get(bucket) || 0) + 1;
+  cache.put(bucket, String(n), VERIFY_FAIL_WINDOW_SEC);
+  if (n >= VERIFY_FAIL_LIMIT) {
+    cache.put(VERIFY_TRIP_KEY, '1', VERIFY_TRIP_SEC);
+    // 「実行数」ダッシュボードに残す（これが唯一の気づく手がかり）
+    console.error('id_token の外部検証が ' + VERIFY_FAIL_WINDOW_SEC + ' 秒で '
+      + n + ' 回失敗した。UrlFetch の枠を守るため ' + VERIFY_TRIP_SEC
+      + ' 秒間、tokeninfo / LINE verify への問い合わせを止める（verify_throttled）。');
+  }
+}
+
 /** Google の id_token が名乗ってよい iss */
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
 
@@ -1142,6 +1189,9 @@ function verifyIdToken_(idToken) {
   const peekExp = Number(peek.claims.exp || 0) * 1000;
   if (!peekExp || peekExp <= Date.now()) return { ok: false, error: 'token_expired' };
 
+  // ここから先は外へ出る（UrlFetch を 1 発使う）。連打されている間は出ない。
+  if (verifyBreakerOpen_(cache)) return { ok: false, error: 'verify_throttled' };
+
   let info;
   try {
     const res = UrlFetchApp.fetch(TOKENINFO_URL + encodeURIComponent(idToken), {
@@ -1149,6 +1199,7 @@ function verifyIdToken_(idToken) {
     });
     if (res.getResponseCode() !== 200) {
       cache.put(badKey, '1', BAD_TOKEN_CACHE_SEC);
+      noteVerifyFailure_(cache);
       return { ok: false, error: 'invalid_token' };
     }
     info = JSON.parse(res.getContentText());
@@ -1158,6 +1209,7 @@ function verifyIdToken_(idToken) {
 
   if (!info || info.error) {
     cache.put(badKey, '1', BAD_TOKEN_CACHE_SEC);
+    noteVerifyFailure_(cache);
     return { ok: false, error: 'invalid_token' };
   }
   if (info.aud !== clientId) return { ok: false, error: 'token_audience_mismatch' };
@@ -2824,9 +2876,13 @@ function verifyLineIdToken_(idToken) {
   const peekExp = Number(peek.claims.exp || 0) * 1000;
   if (!peekExp || peekExp <= Date.now()) return { ok: false, error: 'token_expired' };
 
+  // Google 側と同じブレーカー（UrlFetch の枠は両方で共有している）
+  if (verifyBreakerOpen_(cache)) return { ok: false, error: 'verify_throttled' };
+
   const claims = lineVerifyIdToken_(idToken);   // nonce なしで検証
   if (!claims.ok) {
     cache.put(badKey, '1', BAD_TOKEN_CACHE_SEC);
+    noteVerifyFailure_(cache);
     // LINE の verify は期限切れも 400 で返す。前端が再取得すべきケースなので
     // Google 側と同じ語彙（token_expired / invalid_token）に寄せておく。
     return { ok: false, error: claims.error === 'http_400' ? 'invalid_token' : 'token_verify_failed' };

@@ -483,6 +483,7 @@ http://localhost:4173/admin.html。
 | `server_missing_client_id` | Apps Script 的 Script Properties 還沒設定 `GOOGLE_CLIENT_ID` |
 | `token_expired` | ID Token 約 1 小時過期，頁面會自動退回登入畫面，重新登入即可 |
 | `unauthorized` | `config.js` 的 `API_TOKEN` 跟 Script Properties 的 `API_TOKEN` 不一致 |
+| `verify_throttled` | 後端暫時停止向外驗證 id_token（10 分鐘內失敗 20 次就會跳閘，保護 UrlFetch 的每日額度）。等幾分鐘就會自己恢復；一直出現的話去「執行數」看 `id_token の外部検証が…` 那筆 `console.error`，確認是不是有人在外面亂打 |
 | `not_registered` | 這個 Email 還沒綁定員工姓名（正常情況會自動導向首次登入畫面） |
 | `name_already_linked` | 這個姓名已經被別的帳號綁定（C 欄的 Email 或「LINE綁定」分頁的那一列），需要店長手動清掉才能重新綁定 |
 | `invalid_join_code` | 綁定碼打錯了。空白與大小寫不影響，請確認是不是舊的那一組 |

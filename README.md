@@ -48,6 +48,43 @@
 - 綁定碼連錯 5 次，那個帳號會被擋 15 分鐘。
 - 要換綁定碼只要改 Script Properties，不用重新部署。
 
+### 哪些值是公開的，哪些不是
+
+前端是靜態頁面，所以**送到瀏覽器的東西沒有一個是祕密**。分清楚哪邊是哪邊：
+
+| 值 | 在哪裡 | 公開？ |
+| --- | --- | --- |
+| `API_URL`、`API_TOKEN`、`GOOGLE_CLIENT_ID` | `frontend/js/config.js`（已 commit、GitHub Pages 會配送） | **公開**。`API_TOKEN` 只是擋隨機亂打的門閂，不是身分驗證 |
+| `JOIN_CODE`、`ADMIN_EMAILS`、`LINE_WEBHOOK_KEY`、`LINE_CHANNEL_ACCESS_TOKEN`、`REPORT_SUMMARY_API_KEY` | Script Properties | **不公開**，也不要寫進 repo |
+
+真正守著資料的是**每次請求都驗 ID Token**（簽章、有效期、`aud`），
+`doGet` / `doPost` 在共享 token 之後一定接 `resolveIdentity_`，沒有例外
+（只有 `action=ping` 與 LINE 的 callback／webhook 走在前面）。
+會花錢的那條路 —— 用官方帳號發 LINE 訊息 —— 門閂是
+`LINE_WEBHOOK_KEY`，不在 repo 裡。
+（Apps Script 讀不到請求標頭，所以沒辦法驗 `X-Line-Signature`，
+用網址裡的祕密是這個平台唯一的做法。）
+
+### 外部驗證的跳閘保護（`verify_throttled`）
+
+`API_TOKEN` 既然是公開的，誰都能通過共享 token 那一關，然後丟偽造的
+`id_token` 進來 —— 每一發都會讓後端往 tokeninfo / LINE verify 打一次
+`UrlFetchApp`，**一天的額度被外面削完，正規員工就登不進來**。
+`peekJwtClaims_` 會在出門前先看 `aud`／`iss`／`exp`（壞的 JWT 連線都不用連），
+但那些欄位沒有簽章可擋，所以還是會有漏過去的。
+
+所以加了一個跳閘器（`Code.gs` 的 `verifyBreakerOpen_`／`noteVerifyFailure_`）：
+
+- **「下見過關、外部驗證卻失敗」在正常運作下幾乎不會發生**，所以用它當訊號。
+  10 分鐘內累積 20 次就跳閘，之後 10 分鐘不再往外打，直接回 `verify_throttled`。
+- 驗證成功的 token 有 300 秒快取，**跳閘期間已經登入的人照樣能用**。
+- 跳閘時會留一筆 `console.error`（`id_token の外部検証が…`），
+  在 Apps Script 的「執行數」看得到 —— 這是唯一會注意到的地方。
+- 數值在 `VERIFY_FAIL_WINDOW_SEC`／`VERIFY_FAIL_LIMIT`／`VERIFY_TRIP_SEC`。
+- ⚠ **這不能防「單純的洪水攻擊」**：`action=ping` 不需要 token，而
+  Apps Script 讀不到來源 IP，所以擋不了按 IP 計算的連打。被打到額度耗盡
+  的話，結果是「當天停擺」，不是帳單（Apps Script 沒有計費）。
+
 ## 本週班表（確定シフト）の判定ルール
 
 員工頁の最上部「本週班表」は、**試算表のセルの背景色**だけで確定かどうかを決めます

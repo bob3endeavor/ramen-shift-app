@@ -27,6 +27,9 @@ const Auth = (function () {
     email_not_verified: '這個 Google 帳號的 Email 尚未驗證，無法使用。',
     server_missing_client_id: '後端尚未設定 GOOGLE_CLIENT_ID，請聯絡管理員。',
     token_verify_failed: '無法驗證登入憑證，請稍後再試。',
+    // 後端が「外へ id_token を検証しに行くのを一時的に止めている」状態。
+    // AUTH_ERRORS には入れない：ログアウトさせずに、数分後の再試行で復帰する。
+    verify_throttled: '伺服器正在限制登入驗證的次數（可能有人在外面亂打），請過幾分鐘再試一次。',
     unauthorized: 'API 密鑰不符，請檢查 config.js 的 API_TOKEN。',
     not_registered: '這個帳號還沒綁定員工姓名。',
     admin_only: '這個頁面僅限管理員使用。',

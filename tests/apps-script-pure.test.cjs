@@ -62,6 +62,8 @@ function loadGas() {
     'taiwanHolidayRead_', 'holidayCalendarStatus_', 'refreshHeaderWeekendHolidayColors_',
     'clearOldWeekendBg_', 'HEADER_BG', 'WEEKEND_HEADER_BG', 'WEEKEND_HEADER_FONT',
     'OLD_SUNDAY_BG_', 'OLD_SATURDAY_BG_', '__cal',
+    // 外部検証のブレーカー（UrlFetch の枠を外から削られないようにする）
+    'verifyBreakerOpen_', 'noteVerifyFailure_', 'VERIFY_FAIL_LIMIT', 'VERIFY_TRIP_KEY',
   ];
   
   const factory = new Function(`
@@ -310,4 +312,41 @@ test('旧版が週末に塗った色だけを消す（手で塗った色は触�
     getRange() { throw new Error('名簿が空なら色は読まないはず'); },
   };
   eqDeep('名簿が空なら undefined ではなく 0', g.clearOldWeekendBg_(empty, 2026, 12), 0);
+});
+
+/* ============================================================
+ * 外部検証（tokeninfo / LINE verify）のブレーカー
+ * API_TOKEN は公開されているので、ここが唯一「UrlFetch の 1 日枠を
+ * 外から削られない」ための砦になる。
+ * ========================================================== */
+
+/** CacheService.getScriptCache() のふり（TTL は無視する） */
+function fakeCache() {
+  const store = {};
+  return {
+    store: store,
+    get: (k) => (k in store ? store[k] : null),
+    put(k, v) { store[k] = String(v); },
+  };
+}
+
+test('失敗が閾値に達するまではブレーカーを開かない', () => {
+  const cache = fakeCache();
+  eqDeep('最初は閉じている', g.verifyBreakerOpen_(cache), false);
+
+  for (let i = 0; i < g.VERIFY_FAIL_LIMIT - 1; i++) g.noteVerifyFailure_(cache);
+  eqDeep('閾値の1回前はまだ閉じている', g.verifyBreakerOpen_(cache), false);
+
+  g.noteVerifyFailure_(cache);
+  eqDeep('閾値に達したら開く', g.verifyBreakerOpen_(cache), true);
+});
+
+test('ブレーカーは Google と LINE で同じ鍵を共有する（UrlFetch 枠は 1 つ）', () => {
+  const cache = fakeCache();
+  for (let i = 0; i < g.VERIFY_FAIL_LIMIT; i++) g.noteVerifyFailure_(cache);
+  eqDeep('トリップの鍵が立つ', cache.get(g.VERIFY_TRIP_KEY), '1');
+
+  // 鍵が消えた（＝TTL 切れ）ら、また外へ出られる
+  delete cache.store[g.VERIFY_TRIP_KEY];
+  eqDeep('TTL が切れれば閉じる', g.verifyBreakerOpen_(cache), false);
 });

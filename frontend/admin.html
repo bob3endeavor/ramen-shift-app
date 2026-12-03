@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261128">
+<link rel="stylesheet" href="css/style.css?v=20261203">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* 例外で画面が真っ白のまま終わらないよう、エラーを画面上に出す。
@@ -21,7 +21,7 @@
       el.className = 'fatal-error';
       (document.body || document.documentElement).appendChild(el);
     }
-    el.textContent = '⚠ 錯誤：' + msg;
+    el.textContent = '錯誤：' + msg;
     el.style.display = 'block';
   }
   window.addEventListener('error', function (e) {
@@ -39,7 +39,7 @@
 
 <div class="desk">
   <div class="noren">
-    <span class="demo-badge" id="demoBadge" style="display:none;">DEMO</span>
+    <span class="demo-badge" id="demoBadge" style="display:none;">示範模式</span>
     <p class="eyebrow">MOTONARI台北京站店 ・ 管理員專用</p>
     <h1>全員班表總覽</h1>
     <p>唯讀畫面，修改請直接在 Google 試算表操作</p>
@@ -84,11 +84,11 @@
     <div class="section">
       <div class="admin-bar">
         <div class="admin-me">
-          <span class="admin-badge">ADMIN</span>
+          <span class="admin-badge">管理員</span>
           <span class="me-email" id="meEmail"></span>
           <!-- 管理員兼員工のときだけ出る -->
           <a class="switch-link" id="toStaffLink" href="#" style="display:none;">
-            ← 用 LINE 填自己的班表
+            <span class="i i-prev" aria-hidden="true"></span>用 LINE 填自己的班表
           </a>
         </div>
         <button class="btn-link" id="signOutBtn">登出</button>
@@ -99,13 +99,13 @@
     <div class="section">
       <div class="section-title"><span class="num">01</span><h2>選擇週次</h2></div>
       <div class="week-nav">
-        <button class="week-btn" id="prevWeek">← 上一週</button>
+        <button class="week-btn" id="prevWeek"><span class="i i-prev" aria-hidden="true"></span>上一週</button>
         <span class="week-label" id="weekLabel">—</span>
-        <button class="week-btn" id="nextWeek">下一週 →</button>
-      </div>
-      <div class="week-quick">
-        <button class="quick-btn" data-offset="0">本週</button>
-        <button class="quick-btn" data-offset="1">下週</button>
+        <button class="week-btn" id="nextWeek">下一週<span class="i i-next" aria-hidden="true"></span></button>
+        <div class="week-quick">
+          <button class="quick-btn" data-offset="0">本週</button>
+          <button class="quick-btn" data-offset="1">下週</button>
+        </div>
       </div>
     </div>
 
@@ -115,25 +115,25 @@
       <div class="preview-wrap"><table class="matrix admin-matrix" id="matrixTable"></table></div>
       <div class="sheet-link-row" id="sheetLinkRow" style="display:none;">
         <a id="sheetLink" href="#" target="_blank" rel="noopener">
-          在 Google 試算表開啟這份班表 ↗
+          <span class="i i-link" aria-hidden="true"></span>在 Google 試算表開啟這份班表
         </a>
         <span class="sheet-link-note">要修改班表請直接在試算表操作</span>
       </div>
     </div>
 
     <!-- AI 自動排班 -->
-    <div class="section" style="margin-bottom:28px;">
+    <div class="section">
       <div class="section-title">
         <span class="num">03</span><h2>AI 自動排班</h2>
         <span class="sub" id="autoShiftStatus">讀取中…</span>
       </div>
 
       <div class="as-draft-bar">
-        <button class="btn-primary" id="autoShiftGenerateBtn">🤖 自動排班（草案を作る）</button>
+        <button class="btn-primary" id="autoShiftGenerateBtn">產生排班草案</button>
         <span class="as-draft-target" id="autoShiftTarget"></span>
         <!-- 復原は草案の外に置く：套用に成功すると草案表は閉じるので、
              この中に入れると「套用した直後に復原できない」ことになる。 -->
-        <button class="btn-link" id="autoShiftUndoBtn" style="display:none;">直前の套用を復原</button>
+        <button class="btn-link" id="autoShiftUndoBtn" style="display:none;">復原上次套用</button>
       </div>
       <p class="remind-msg" id="autoShiftDraftMsg"></p>
 
@@ -141,20 +141,21 @@
         <div class="preview-wrap"><table class="matrix admin-matrix as-draft-table" id="autoShiftDraftTable"></table></div>
         <div class="as-shortages" id="autoShiftShortages"></div>
         <div class="as-draft-actions">
-          <button class="btn-primary" id="autoShiftApplyBtn">試算表に套用</button>
+          <button class="btn-primary" id="autoShiftApplyBtn">套用到試算表</button>
         </div>
       </div>
 
       <details class="fold" id="autoShiftFold">
         <summary class="fold-summary">
-          <span class="fold-title">⚙ 設定</span>
+          <span class="i i-tune" aria-hidden="true"></span>
+          <span class="fold-title">排班設定</span>
           <span class="fold-sub">必要人數・個人設定・搭配</span>
         </summary>
         <div class="fold-body">
 
           <div class="as-block">
-            <div class="as-block-title">曜日 × 時段的必要人數</div>
-            <div class="preview-wrap as-wrap">
+            <div class="as-block-title">星期 × 時段的必要人數</div>
+            <div class="as-wrap">
               <table class="as-table" id="asNeedsTable">
                 <thead><tr>
                   <th>星期</th><th>開始</th><th>結束</th><th>最低</th><th>理想</th><th>資深</th><th>備註</th><th></th>
@@ -162,12 +163,12 @@
                 <tbody id="asNeedsBody"></tbody>
               </table>
             </div>
-            <button type="button" class="btn-link as-add" id="asNeedsAddBtn">+ 新增時段</button>
+            <button type="button" class="btn-link as-add" id="asNeedsAddBtn"><span class="i i-plus" aria-hidden="true"></span>新增時段</button>
           </div>
 
           <div class="as-block">
             <div class="as-block-title">個人設定</div>
-            <div class="preview-wrap as-wrap">
+            <div class="as-wrap">
               <table class="as-table" id="asStaffTable">
                 <thead><tr>
                   <th>姓名</th><th>能力<br>1~5</th><th>週上限<br>時數</th><th>週目標<br>時數</th>
@@ -176,33 +177,34 @@
                 <tbody id="asStaffBody"></tbody>
               </table>
             </div>
-            <button type="button" class="btn-link as-add" id="asStaffAddBtn">+ 新增員工</button>
+            <button type="button" class="btn-link as-add" id="asStaffAddBtn"><span class="i i-plus" aria-hidden="true"></span>新增員工</button>
           </div>
 
           <div class="as-block">
             <div class="as-block-title">搭配（優先一起排 / 避免一起排）</div>
-            <div class="preview-wrap as-wrap">
+            <div class="as-wrap">
               <table class="as-table" id="asPairsTable">
                 <thead><tr><th>姓名A</th><th>姓名B</th><th>類型</th><th>權重</th><th></th></tr></thead>
                 <tbody id="asPairsBody"></tbody>
               </table>
             </div>
-            <button type="button" class="btn-link as-add" id="asPairsAddBtn">+ 新增搭配</button>
+            <button type="button" class="btn-link as-add" id="asPairsAddBtn"><span class="i i-plus" aria-hidden="true"></span>新增搭配</button>
           </div>
 
           <button class="btn-primary" id="autoShiftSaveConfig">儲存設定</button>
           <p class="remind-msg" id="autoShiftConfigMsg"></p>
 
           <div class="note">
-            這份設定存在試算表的隱藏分頁（自動排班需求／自動排班員工／自動排班搭配），
-            可以直接在試算表上編輯，跟這裡是同一份資料。
+            <span class="i i-info" aria-hidden="true"></span>
+            <span>這份設定存在試算表的隱藏分頁（自動排班需求／自動排班員工／自動排班搭配），
+            可以直接在試算表上編輯，跟這裡是同一份資料。</span>
           </div>
         </div>
       </details>
     </div>
 
     <!-- LINE 催繳提醒 -->
-    <div class="section" style="margin-bottom:28px;">
+    <div class="section">
       <div class="section-title">
         <span class="num">04</span><h2>LINE 催繳提醒</h2>
         <span class="sub" id="remindStatus">讀取中…</span>
@@ -242,7 +244,7 @@
     </div>
 
     <!-- 提交通知 -->
-    <div class="section" style="margin-bottom:28px;">
+    <div class="section">
       <div class="section-title">
         <span class="num">05</span><h2>提交通知</h2>
         <span class="sub" id="notifyStatus">讀取中…</span>
@@ -264,17 +266,18 @@
         <p class="remind-msg" id="notifyMsg"></p>
       </div>
 
-      <div class="note">
-        ⚠ 你必須先把這個官方帳號<b>加為好友</b>，訊息才會送到。
+      <div class="note is-warn">
+        <span class="i i-alert" aria-hidden="true"></span>
+        <span>你必須先把這個官方帳號<b>加為好友</b>，訊息才會送到。
         沒加好友的話 LINE 不會報錯，只是訊息默默不會出現，
-        所以連結完請務必按一次「發送測試通知」確認。
+        所以連結完請務必按一次「發送測試通知」確認。</span>
       </div>
     </div>
 
     <!-- 員工 / Email 對照
          平常用不到（Email 只是系統反查身分用的），所以收在最後面，
          而且預設折疊。要看的時候才點開。 -->
-    <div class="section" style="margin-bottom:28px;">
+    <div class="section">
       <details class="fold">
         <summary class="fold-summary">
           <span class="num">06</span>
@@ -284,9 +287,10 @@
         <div class="fold-body">
           <div class="roster-list" id="rosterList"></div>
           <div class="note">
-            Email 是員工第一次 Google 登入時自動寫入試算表 C 欄的（該欄在試算表上
+            <span class="i i-info" aria-hidden="true"></span>
+            <span>Email 是員工第一次 Google 登入時自動寫入試算表 C 欄的（該欄在試算表上
             預設隱藏）。顯示「尚未綁定」代表這位員工還沒用 Google 登入過 ——
-            從 LINE 進來的員工不需要 Email，所以這裡空著是正常的。
+            從 LINE 進來的員工不需要 Email，所以這裡空著是正常的。</span>
           </div>
         </div>
       </details>
@@ -294,10 +298,10 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261113"></script>
-<script src="js/demo-data.js?v=20261129"></script>
-<script src="js/auth.js?v=20261129"></script>
-<script src="js/auto-shift.js?v=20261129"></script>
-<script src="js/admin.js?v=20261129"></script>
+<script src="js/config.js?v=20261203"></script>
+<script src="js/demo-data.js?v=20261203"></script>
+<script src="js/auth.js?v=20261203"></script>
+<script src="js/auto-shift.js?v=20261203"></script>
+<script src="js/admin.js?v=20261203"></script>
 </body>
 </html>

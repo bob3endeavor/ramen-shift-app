@@ -1,869 +1,908 @@
-  :root{
-    --bg:#0e1713;
-    --paper:#f7f1e3;
-    --paper-2:#efe6d1;
-    --ink:#241c14;
-    --ink-soft:#4a4136;
-    --chili:#c7402c;
-    --chili-dark:#9c2f1f;
-    --yuzu:#e8b23d;
-    --negi:#4c7a5e;
-    --dashi:#5b7a96;
-    --line-paper:#d9cdb0;
-  }
-  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
-  html,body{margin:0;padding:0;}
-  body{
-    background:radial-gradient(ellipse at top, #16241d 0%, var(--bg) 55%), var(--bg);
-    min-height:100vh;
-    display:flex; justify-content:center; align-items:flex-start;
-    font-family:'Noto Sans TC', sans-serif;
-    color:var(--ink);
-  }
-  .phone{
-    width:100%; max-width:440px; min-height:100vh;
-    background:var(--paper); position:relative;
-    box-shadow:0 0 60px rgba(0,0,0,0.5);
-    overflow-x:hidden; padding-bottom:110px;
-  }
+/* ============================================================
+ * MOTONARI 台北京站店｜排班系統
+ * ------------------------------------------------------------
+ * 方向：開店前の事務まわり（紙・墨・朱の判子・暖簾）。
+ *   面はぜんぶ一本の暖色ニュートラルから取る。朱＝判子で、
+ *   主操作・選択・いちばん大事な数字にだけ使う。
+ *   そのほかの色（ok / warn / today / off / LINE 緑）は意味専用で、
+ *   飾りには使わない。
+ *   DotGothic16 は「看板の声」。眉書き・セクション番号・週ラベル・
+ *   コードの3〜4か所だけに留める。数字は Noto Sans TC の
+ *   tabular-nums に揃える（ドット書体は数の比較に向かない）。
+ * 間隔はすべて 4 の倍数。角丸は tag 6 / ctl 10 / card 14 / panel 16。
+ * ========================================================== */
 
-  /* ---------- Header ---------- */
-  .noren{
-    background:
-      repeating-linear-gradient(90deg, rgba(247,241,227,0.07) 0px, rgba(247,241,227,0.07) 2px, transparent 2px, transparent 34px),
-      linear-gradient(180deg, #1a2b21 0%, #0e1713 100%);
-    padding:22px 20px 26px;
-    position:relative;
-    border-bottom:4px solid var(--chili-dark);
-  }
-  .noren::after{
-    content:""; position:absolute; left:0; right:0; bottom:-4px; height:4px;
-    background:repeating-linear-gradient(90deg, var(--yuzu) 0 18px, transparent 18px 36px);
-    opacity:0.9;
-  }
-  .noren .eyebrow{
-    color:var(--yuzu); font-family:'DotGothic16', monospace; font-size:11px;
-    letter-spacing:.25em; text-transform:uppercase; margin:0 0 6px;
-  }
-  .noren h1{
-    font-family:'Noto Serif TC', serif; color:var(--paper); font-size:24px; font-weight:700;
-    margin:0 0 4px; letter-spacing:.02em;
-  }
-  .noren p{ color:#b9c9bd; font-size:12.5px; margin:0; letter-spacing:.02em; }
-  .demo-badge{
-    position:absolute; top:20px; right:18px; background:var(--chili); color:var(--paper);
-    font-family:'DotGothic16', monospace; font-size:10.5px; letter-spacing:.12em;
-    padding:4px 9px 3px; border-radius:3px; transform:rotate(4deg);
-    box-shadow:0 2px 0 rgba(0,0,0,0.25);
-  }
-  .sync-banner{
-    font-family:'DotGothic16', monospace; font-size:10.5px; text-align:center;
-    padding:6px 10px; letter-spacing:.04em; display:none;
-  }
-  .sync-banner.show{ display:block; }
-  .sync-banner.warn{ background:#5a4a1f; color:var(--yuzu); }
-  .sync-banner.error{ background:var(--chili-dark); color:#ffe4dd; }
-  .sync-banner.ok{ background:#1e3327; color:#a9dcc0; }
+:root{
+  /* 紙と墨 */
+  --ground:#12110f;
+  --paper:#faf6ee;
+  --paper-2:#f1ebdf;
+  --ink:#1f1b16;
+  --ink-2:#5e554a;
+  --ink-3:#6f6659;
+  --rule:rgba(31,27,22,.10);
+  --rule-2:rgba(31,27,22,.18);
 
-  /* ---------- Section shell ---------- */
-  .section{ padding:20px 18px 4px; }
-  .section-title{ display:flex; align-items:baseline; gap:8px; margin:0 0 12px; }
-  .section-title .num{ font-family:'DotGothic16', monospace; color:var(--chili); font-size:13px; }
-  .section-title h2{ font-family:'Noto Serif TC', serif; font-size:16px; margin:0; color:var(--ink); }
-  .section-title .sub{ font-size:11px; color:var(--ink-soft); margin-left:auto; }
+  /* 黒板（班表の面） */
+  --board:#1c1a18;
+  --board-2:#262421;
+  --board-rule:rgba(239,233,222,.10);
+  --board-ink:#efe9de;
+  --board-ink-2:#aaa398;
+  --board-ink-3:#8a847a;
 
-  /* ---------- Staff select (dropdown) ---------- */
-  .select-wrap{
-    position:relative;
-    background:var(--paper-2);
-    border:1.5px solid var(--line-paper);
-    border-radius:10px;
-    padding:12px 14px;
-  }
-  .select-wrap::after{
-    content:"▾"; position:absolute; right:16px; top:50%; transform:translateY(-50%);
-    color:var(--chili); font-size:14px; pointer-events:none;
-  }
-  select#staffSelect{
-    appearance:none; -webkit-appearance:none; border:none; background:transparent;
-    width:100%; font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:700;
-    color:var(--ink); padding-right:20px;
-  }
-  .role-chip{
-    display:inline-block; font-family:'DotGothic16', monospace; font-size:9.5px;
-    letter-spacing:.06em; padding:2px 7px; border-radius:3px; color:#fff; margin-top:8px;
-  }
-  .role.mgr{background:var(--yuzu); color:#2b2007;}
-  .role.chief{background:var(--chili);}
-  .role.pt{background:var(--negi);}
-  .role.support{background:var(--dashi);}
+  /* 朱＝アクセント（判子） */
+  --chili:#c7402c;
+  --chili-dark:#9c2f1f;
+  --chili-on-board:#e2614b;
+  --chili-soft:rgba(199,64,44,.10);
 
-  /* ---------- 7-day strip ---------- */
-  .week-note{ font-size:11px; color:var(--ink-soft); margin:2px 0 10px; }
-  .week-note b{ color:var(--chili-dark); }
-  .day-strip{
-    display:grid; grid-template-columns:repeat(7,1fr); gap:6px;
-  }
-  .day-card{
-    background:var(--paper-2); border:1.4px solid var(--line-paper); border-radius:9px;
-    padding:8px 3px 7px; text-align:center; cursor:pointer;
-    display:flex; flex-direction:column; align-items:center; gap:3px;
-    transition:transform .1s ease;
-  }
-  .day-card:active{ transform:scale(0.94); }
-  .day-card .dow{ font-size:10px; color:var(--ink-soft); font-weight:700; }
-  .day-card .mnum{
-    font-family:'DotGothic16', monospace; font-size:8px; font-weight:700;
-    color:var(--chili-dark); line-height:1; min-height:8px;
-  }
-  .day-card .dnum{ font-size:16px; font-weight:900; }
-  .day-card .mark{
-    font-family:'DotGothic16', monospace; font-size:7.4px; line-height:1.1; color:var(--ink-soft);
-    min-height:18px; display:flex; align-items:center; justify-content:center; text-align:center;
-  }
-  .day-card.sat .dow{ color:var(--dashi); }
-  .day-card.sun .dow{ color:var(--chili); }
-  .day-card.has-shift{ background:#fff7de; border-color:var(--yuzu); }
-  .day-card.has-shift .mark{ color:var(--chili-dark); font-weight:700; }
-  .day-card.has-off{ background:#eee7f0; border-color:var(--dashi); }
-  .day-card.has-off .mark{ color:var(--dashi); font-weight:700; }
+  /* 意味色。飾りには使わない */
+  --ok:#35684a;
+  --warn:#8a5d10;
+  --today:#e8b23d;        /* 開早担当の印・今日 */
+  --off:#5b7a96;          /* 排休 */
+  --line-green:#06c755;
 
-  /* ---------- Submit bar ---------- */
-  .submit-bar{
-    position:fixed; bottom:0; left:50%; transform:translateX(-50%);
-    width:100%; max-width:440px; background:var(--paper);
-    border-top:1.5px solid var(--line-paper);
-    padding:12px 18px calc(14px + env(safe-area-inset-bottom));
-    display:flex; gap:10px; align-items:center; z-index:30;
-  }
-  .submit-bar .count{ font-family:'DotGothic16', monospace; font-size:11px; color:var(--ink-soft); flex:1; }
-  .submit-bar .count b{ color:var(--chili); font-size:15px; font-family:'Noto Sans TC',sans-serif; }
-  .btn-submit{
-    background:var(--chili); color:var(--paper); border:none; border-radius:8px;
-    padding:13px 22px; font-family:'Noto Sans TC', sans-serif; font-weight:700; font-size:14px;
-    cursor:pointer; box-shadow:0 3px 0 var(--chili-dark); transition:transform .08s ease, box-shadow .08s ease;
-  }
-  .btn-submit:active{ transform:translateY(2px); box-shadow:0 1px 0 var(--chili-dark); }
-  .btn-submit:disabled{ background:#c8bfa9; box-shadow:none; cursor:not-allowed; }
+  /* 旧名のまま参照している箇所むけ */
+  --bg:var(--ground);
+  --line-paper:var(--rule-2);
+  --yuzu:var(--today);
+  --negi:var(--ok);
+  --dashi:var(--off);
+  --ink-soft:var(--ink-2);
 
-  /* ---------- Bottom sheet ---------- */
-  .overlay{
-    position:fixed; inset:0; background:rgba(14,23,19,0.55); z-index:40;
-    opacity:0; pointer-events:none; transition:opacity .18s ease;
-  }
-  .overlay.show{ opacity:1; pointer-events:auto; }
-  .sheet{
-    position:fixed; left:50%; bottom:0; transform:translate(-50%, 100%);
-    width:100%; max-width:440px; background:var(--paper); border-radius:18px 18px 0 0; z-index:41;
-    padding:8px 20px calc(22px + env(safe-area-inset-bottom));
-    transition:transform .22s cubic-bezier(.32,.72,0,1); box-shadow:0 -8px 30px rgba(0,0,0,.35);
-    max-height:88vh; overflow-y:auto;
-  }
-  .sheet.show{ transform:translate(-50%, 0); }
-  .sheet .grabber{ width:36px; height:4px; background:var(--line-paper); border-radius:2px; margin:8px auto 14px; }
-  .sheet h3{ font-family:'Noto Serif TC', serif; font-size:17px; margin:0 0 2px; }
-  .sheet .sheet-sub{ font-size:11.5px; color:var(--ink-soft); margin:0 0 14px; }
+  /* 形と動き */
+  --r-tag:6px;
+  --r-ctl:10px;
+  --r-card:14px;
+  --r-panel:16px;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
 
-  .preset-grid{ display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-bottom:12px; }
-  .preset{
-    border:1.5px solid var(--line-paper); background:var(--paper-2); border-radius:9px;
-    padding:11px 10px; text-align:left; cursor:pointer;
-  }
-  .preset .p-name{ font-size:12.5px; font-weight:700; display:block; }
-  .preset .p-time{ font-family:'DotGothic16', monospace; font-size:11px; color:var(--ink-soft); }
-  .preset.active{ background:var(--ink); border-color:var(--ink); }
-  .preset.active .p-name, .preset.active .p-time{ color:var(--paper); }
+*{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body{ margin:0; padding:0; }
+body{
+  background:var(--ground);
+  min-height:100vh;
+  display:flex; justify-content:center; align-items:flex-start;
+  font-family:'Noto Sans TC', system-ui, sans-serif;
+  font-size:14px; line-height:20px; font-weight:400;
+  color:var(--ink);
+}
+h1,h2,h3{ font-weight:600; }
+:focus-visible{ outline:2px solid var(--chili); outline-offset:2px; }
 
-  .divider-label{
-    font-size:10.5px; color:var(--ink-soft); text-align:center; margin:2px 0 10px;
-    position:relative;
-  }
-  .divider-label::before, .divider-label::after{
-    content:""; position:absolute; top:50%; width:38%; height:1px; background:var(--line-paper);
-  }
-  .divider-label::before{ left:0; } .divider-label::after{ right:0; }
+/* ---------- 器 ---------- */
+.phone{
+  width:100%; max-width:440px; min-height:100vh;
+  background:var(--paper); position:relative;
+  overflow-x:hidden; padding-bottom:112px;
+}
+body.admin-body{ align-items:flex-start; }
+.desk{
+  width:100%; max-width:1200px; min-height:100vh;
+  background:var(--paper); position:relative;
+  overflow-x:hidden; padding-bottom:64px;
+}
 
-  .time-row{ display:flex; align-items:stretch; gap:10px; margin-bottom:8px; }
-  .time-field{ flex:1; border:1.5px solid var(--line-paper); border-radius:9px; padding:9px 10px; background:var(--paper-2); }
-  .time-field.custom-active{ border-color:var(--ink); }
-  .time-field label{ display:block; font-size:10.5px; color:var(--ink-soft); margin-bottom:3px; }
-  .time-field select{
-    width:100%; border:none; background:transparent; font-family:'DotGothic16', monospace;
-    font-size:16px; color:var(--ink); appearance:none; -webkit-appearance:none;
-  }
-  .range-hint{ font-size:10.5px; color:var(--ink-soft); margin:-2px 0 12px; }
-  .range-hint b{ color:var(--chili-dark); }
+/* ---------- 暖簾（ヘッダー） ---------- */
+.noren{
+  background:var(--board);
+  padding:20px; position:relative;
+  border-bottom:1px solid var(--chili-dark);
+}
+/* 暖簾の縦縞。この罫だけが署名で、班表の曜日区切りにも同じ考えで出る。 */
+.noren::after{
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:repeating-linear-gradient(90deg,
+    rgba(247,241,227,.05) 0 1px, transparent 1px 32px);
+}
+.admin-body .noren{ padding:20px 32px 24px; }
+.noren .eyebrow{
+  position:relative; z-index:1;
+  color:var(--board-ink-2); font-family:'DotGothic16', monospace; font-size:12px;
+  letter-spacing:.08em; margin:0 0 8px;
+}
+.noren h1{
+  position:relative; z-index:1;
+  font-family:'Noto Serif TC', serif; color:var(--board-ink); font-size:24px;
+  line-height:32px; font-weight:600; margin:0 0 4px;
+}
+.noren p{ position:relative; z-index:1; color:var(--board-ink-2); font-size:13px; margin:0; }
+.admin-body .noren h1{ font-size:28px; line-height:36px; }
 
-  .off-btn{
-    width:100%; background:var(--dashi); color:#fff; border:none; border-radius:9px;
-    padding:12px; font-weight:700; font-size:13.5px; margin-bottom:14px; cursor:pointer;
-  }
-  .off-btn.active{ background:var(--chili-dark); }
-  .sheet-actions{ display:flex; gap:10px; }
-  .sheet-actions button{ flex:1; border-radius:9px; padding:12px; font-weight:700; font-size:13.5px; cursor:pointer; border:none; }
-  .btn-clear{ background:var(--paper-2); color:var(--ink-soft); border:1.5px solid var(--line-paper) !important; }
-  .btn-ok{ background:var(--chili); color:var(--paper); box-shadow:0 3px 0 var(--chili-dark); }
+/* ---------- タグ（管理員 / 示範 / LINE / 可提醒 … ぜんぶ同じ形） ---------- */
+.demo-badge,.admin-badge,.line-badge,.role-chip,.as-opener-badge,
+.remind-preview .rr-mention{
+  display:inline-block; font-family:'Noto Sans TC', sans-serif;
+  font-size:12px; line-height:16px; font-weight:500; letter-spacing:0;
+  padding:2px 8px; border-radius:var(--r-tag);
+}
+.demo-badge{
+  position:absolute; top:20px; right:20px; z-index:1;
+  background:var(--chili); color:var(--paper);
+}
+.admin-badge{ background:var(--chili); color:var(--paper); }
+.role-chip{ background:var(--paper-2); color:var(--ink-2); border:1px solid var(--rule); }
+.role.mgr{ background:var(--today); color:#2b2007; border-color:transparent; }
+.role.chief{ background:var(--chili); color:var(--paper); border-color:transparent; }
+.role.pt{ background:var(--ok); color:#fff; border-color:transparent; }
+.role.support{ background:var(--off); color:#fff; border-color:transparent; }
 
-  /* ---------- Preview / master sheet ---------- */
-  .preview-wrap{ background:var(--ink); border-radius:10px; padding:12px 10px; overflow-x:auto; }
-  table.matrix{ border-collapse:collapse; font-family:'DotGothic16', monospace; font-size:9.6px; color:#d8d2c2; white-space:nowrap; }
-  table.matrix th, table.matrix td{ padding:5px 6px; border:1px solid #2c3a32; text-align:center; }
-  table.matrix th{ color:#9fb3a6; font-weight:400; }
-  table.matrix th .th-dow{ font-size:9px; color:#7d9488; }
-  table.matrix th.sat{ color:var(--chili); }
-  table.matrix th.sun{ color:var(--chili); }
-  table.matrix td.name-col, table.matrix th.name-col{
-    position:sticky; left:0; background:var(--ink); text-align:left; color:var(--paper);
-    font-family:'Noto Sans TC',sans-serif; font-size:11px; font-weight:700; z-index:2;
-  }
-  table.matrix tr.me td{ background:#3a2416; }
-  table.matrix tr.me td.name-col{ background:#3a2416; color:var(--yuzu); }
-  table.matrix td.off{ color:#6f8ea3; }
-  table.matrix td.new{ color:var(--yuzu); font-weight:700; position:relative; }
-  table.matrix td.new::after{ content:"●"; position:absolute; top:1px; right:2px; font-size:5px; color:var(--chili); }
-  table.matrix td.overlap{
-    background:rgba(232,178,61,0.22) !important;
-    box-shadow:inset 0 0 0 1.5px var(--yuzu);
-  }
-  table.matrix tr.me td.overlap{ background:rgba(232,178,61,0.32) !important; }
+/* ---------- 同期バナー ---------- */
+.sync-banner{
+  display:none; padding:8px 20px; font-size:13px; line-height:20px;
+  background:var(--paper-2); color:var(--ink-2);
+  border-bottom:1px solid var(--rule);
+}
+.admin-body .sync-banner{ padding:8px 32px; }
+.sync-banner.show{ display:block; }
+.sync-banner.warn{ color:var(--warn); }
+.sync-banner.error{ color:var(--chili-dark); }
+.sync-banner.ok{ color:var(--ok); }
 
-  /* ---------- 本週班表（確定のみ・表示専用） ---------- */
-  table.matrix td.confirmed{ color:var(--paper); }
-  table.matrix td.off-confirmed{ color:#8d9a92; }
-  table.matrix th.today{ color:var(--yuzu); box-shadow:inset 0 -2px 0 var(--yuzu); }
-  table.matrix td.today{ background:rgba(232,178,61,0.10); }
-  table.matrix tr.me td.today{ background:#4a2e1b; }
-  .this-week-empty{
-    margin:0; padding:14px 10px; text-align:center; font-size:13px;
-    color:var(--ink-soft); background:var(--paper-dark, rgba(0,0,0,0.04)); border-radius:10px;
-  }
+/* ---------- セクション ---------- */
+.section{ padding:0 20px; margin-top:32px; }
+.admin-body .section{ padding:0 32px; margin-top:40px; }
+.section-title{ display:flex; align-items:baseline; gap:8px; margin:0 0 16px; }
+.section-title .num{
+  font-family:'DotGothic16', monospace; color:var(--chili); font-size:14px;
+}
+.section-title h2{
+  font-family:'Noto Serif TC', serif; font-size:18px; line-height:24px;
+  margin:0; color:var(--ink); font-weight:600;
+}
+.section-title .sub{ font-size:13px; color:var(--ink-3); margin-left:auto; }
 
-  .overlap-summary{ margin-top:10px; }
-  .overlap-summary .ov-title{
-    font-size:11px; font-weight:700; color:var(--ink-soft); margin:0 0 6px;
-  }
-  .ov-row{
-    display:flex; align-items:center; gap:8px;
-    background:var(--paper-2); border:1.4px solid var(--line-paper);
-    border-radius:8px; padding:7px 10px; margin-bottom:6px; font-size:11.5px;
-  }
-  .ov-row .ov-date{
-    font-family:'DotGothic16', monospace; font-size:11px; color:var(--chili-dark);
-    font-weight:700; flex:0 0 auto;
-  }
-  .ov-row .ov-time{ font-family:'DotGothic16', monospace; font-size:10.5px; color:var(--ink-soft); flex:0 0 auto; }
-  .ov-row .ov-names{ flex:1; text-align:right; font-weight:700; color:var(--ink); }
-  .ov-row .ov-names b{ color:var(--negi); }
-  .ov-empty{ font-size:11px; color:var(--ink-soft); padding:2px 2px 0; }
+/* ---------- アイコン（lucide 16 / stroke 1.5、文字色を継ぐ） ---------- */
+.i{
+  display:inline-block; width:16px; height:16px; flex:0 0 16px;
+  background-color:currentColor; vertical-align:-3px;
+  -webkit-mask:var(--i) center / 16px 16px no-repeat;
+          mask:var(--i) center / 16px 16px no-repeat;
+}
+.i-prev{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 18l-6-6 6-6'/%3E%3C/svg%3E"); }
+.i-next{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E"); }
+.i-link{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 3h6v6'/%3E%3Cpath d='M10 14 21 3'/%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h6'/%3E%3C/svg%3E"); }
+.i-tune{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 4H14M10 4H3M21 12H12M8 12H3M21 20H16M12 20H3M14 2v4M8 10v4M16 18v4'/%3E%3C/svg%3E"); }
+.i-x{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E"); }
+.i-plus{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M12 5v14'/%3E%3C/svg%3E"); }
+.i-alert{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); }
+.i-info{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 16v-5'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E"); }
+.i-check{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
 
-  .note{
-    font-size:11px; line-height:1.6; color:var(--ink-soft); background:var(--paper-2);
-    border:1.5px dashed var(--line-paper); border-radius:9px; padding:10px 12px; margin-top:12px;
-  }
-  .stamp-toast{
-    position:fixed; left:50%; top:40%; transform:translate(-50%,-50%) rotate(-8deg) scale(0.6);
-    z-index:60; opacity:0; pointer-events:none;
-    border:4px solid var(--chili); color:var(--chili);
-    font-family:'Noto Serif TC', serif; font-weight:700; font-size:24px;
-    padding:10px 22px; border-radius:10px; background:rgba(247,241,227,0.96);
-    transition:opacity .18s ease, transform .28s cubic-bezier(.2,1.4,.4,1);
-  }
-  .stamp-toast.show{ opacity:1; transform:translate(-50%,-50%) rotate(-8deg) scale(1); }
+/* ---------- ボタン・リンク ---------- */
+.btn-primary,.btn-submit,.btn-ok{
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  width:100%; min-height:40px; padding:8px 20px;
+  background:var(--chili); color:var(--paper);
+  border:none; border-radius:var(--r-ctl);
+  font-family:'Noto Sans TC', sans-serif; font-size:14px; font-weight:500;
+  text-decoration:none; cursor:pointer;
+  transition:background-color 140ms var(--ease);
+}
+.btn-primary:hover,.btn-submit:hover,.btn-ok:hover,
+.btn-primary:active,.btn-submit:active,.btn-ok:active{ background:var(--chili-dark); }
+.btn-primary:disabled,.btn-submit:disabled{
+  background:var(--paper-2); color:var(--ink-3); cursor:not-allowed;
+}
+.admin-body .btn-primary,
+.admin-body .btn-line{ width:auto; }
 
-  @media (prefers-reduced-motion: reduce){ *{ transition:none !important; animation:none !important; } }
+.week-btn,.quick-btn,.btn-copy-week,.sheet-link-row a,.btn-clear{
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:36px; padding:8px 16px;
+  background:var(--paper-2); color:var(--ink);
+  border:1px solid var(--rule); border-radius:var(--r-ctl);
+  font-family:'Noto Sans TC', sans-serif; font-size:14px; font-weight:500;
+  text-decoration:none; cursor:pointer;
+  transition:background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.week-btn:hover,.quick-btn:hover,.btn-copy-week:hover,.sheet-link-row a:hover{
+  background:var(--paper); border-color:var(--rule-2);
+}
+.btn-copy-week{ width:100%; margin:0 0 8px; }
+.btn-copy-week:disabled{ color:var(--ink-3); cursor:not-allowed; }
+.btn-clear{ flex:1; }
 
-  /* ============================================================
-   * 登入 / 首次綁定 / 權限提示（gate 畫面）
-   * ========================================================== */
-  .gate{ padding:40px 18px 40px; }
-  .gate-card{
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:14px;
-    padding:24px 20px 24px; text-align:center;
-  }
-  .gate-eyebrow{
-    font-family:'DotGothic16', monospace; font-size:13px; letter-spacing:.1em;
-    color:var(--chili-dark); margin:0 0 8px; -webkit-text-stroke:.3px currentColor;
-  }
-  .gate-card h2{
-    font-family:'Noto Serif TC', serif; font-size:19px; margin:0 0 10px; color:var(--ink);
-  }
-  .gate-text{ font-size:12.5px; line-height:1.85; color:var(--ink-soft); margin:0 0 18px; word-break:keep-all; }
-  .gate-text b{ color:var(--ink); }
-  .gate-text code{
-    font-family:'DotGothic16', monospace; font-size:11.5px;
-    background:var(--paper); border:1px solid var(--line-paper); border-radius:4px; padding:1px 5px;
-  }
-  .gsi-slot{ display:flex; justify-content:center; min-height:44px; margin-bottom:6px; }
-  .gate-error{
-    font-size:11.5px; color:var(--chili-dark); font-weight:700; margin:10px 0 0; min-height:16px;
-  }
-  .gate .select-wrap{ text-align:left; margin-bottom:14px; }
-  .gate .btn-link{ font-size:13px; padding:16px 4px 0; }
-  .gate select{
-    appearance:none; -webkit-appearance:none; border:none; background:transparent;
-    width:100%; font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:700;
-    color:var(--ink); padding-right:20px;
-  }
-  /* 綁定（姓名・綁定碼）の入力欄。見た目は .select-wrap に合わせ、▾ だけ出さない */
-  .gate .field-label{
-    display:block; text-align:left; margin:0 0 5px;
-    font-size:11.5px; font-weight:700; color:var(--ink-soft);
-  }
-  .gate .input-wrap{
-    text-align:left; margin-bottom:12px; padding:12px 14px;
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:10px;
-  }
-  .gate .input-wrap:focus-within{ border-color:var(--chili); }
-  .gate .input-wrap input{
-    width:100%; border:none; background:transparent;
-    font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:700; color:var(--ink);
-  }
-  .gate .input-wrap input:focus{ outline:none; }
+.btn-link{
+  background:none; border:none; color:var(--ink-2); font-size:13px;
+  text-decoration:underline; text-underline-offset:2px; cursor:pointer;
+  padding:4px 0; font-family:'Noto Sans TC', sans-serif;
+  transition:color 140ms var(--ease);
+}
+.btn-link:hover{ color:var(--chili-dark); }
+.switch-link,.admin-link-row a{
+  display:inline-flex; align-items:center; gap:4px;
+  font-size:13px; color:var(--chili-dark); text-decoration:underline;
+  text-underline-offset:2px;
+}
 
-  .btn-primary{
-    display:inline-block; width:100%; background:var(--chili); color:var(--paper);
-    border:none; border-radius:9px; padding:13px 20px; cursor:pointer;
-    font-family:'Noto Sans TC', sans-serif; font-weight:700; font-size:14px;
-    text-decoration:none; box-shadow:0 3px 0 var(--chili-dark);
-    transition:transform .08s ease, box-shadow .08s ease;
-  }
-  .btn-primary:active{ transform:translateY(2px); box-shadow:0 1px 0 var(--chili-dark); }
-  .btn-primary:disabled{ background:#c8bfa9; box-shadow:none; cursor:not-allowed; }
-  .btn-link{
-    background:none; border:none; color:var(--ink-soft); font-size:11.5px;
-    text-decoration:underline; cursor:pointer; padding:10px 4px 0;
-    font-family:'Noto Sans TC', sans-serif;
-  }
+/* ---------- 入力 ---------- */
+.select-wrap,.gate .input-wrap{
+  position:relative; background:var(--paper-2);
+  border:1px solid var(--rule-2); border-radius:var(--r-ctl);
+  padding:8px 12px; min-height:44px;
+  display:flex; align-items:center;
+}
+.select-wrap::after{
+  content:""; position:absolute; right:12px; top:50%;
+  width:16px; height:16px; margin-top:-8px; pointer-events:none;
+  background-color:var(--ink-3);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+          mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+select#staffSelect,.gate select,.gate .input-wrap input{
+  appearance:none; -webkit-appearance:none; border:none; background:transparent;
+  width:100%; font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:500;
+  color:var(--ink); padding-right:20px;
+}
+.gate .input-wrap{ margin-bottom:12px; }
+.gate .input-wrap input{ padding-right:0; }
+.gate .input-wrap input:focus{ outline:none; }
+.gate .input-wrap:focus-within{ border-color:var(--chili); }
+.gate .field-label{
+  display:block; text-align:left; margin:0 0 4px;
+  font-size:13px; font-weight:500; color:var(--ink-2);
+}
+.gate .select-wrap{ text-align:left; margin-bottom:12px; }
 
-  /* ---------- 身分卡（員工頁） ---------- */
-  .me-card{
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:10px;
-    padding:12px 14px 8px; display:flex; flex-direction:column; align-items:flex-start; gap:2px;
-    position:relative;
-  }
-  .me-main{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-  .me-name{ font-size:17px; font-weight:900; color:var(--ink); }
-  .me-card .role-chip{ margin-top:0; }
-  .me-email{
-    font-family:'DotGothic16', monospace; font-size:10.5px; color:var(--ink-soft);
-    word-break:break-all;
-  }
-  .me-card .btn-link{ position:absolute; right:10px; bottom:6px; padding:4px; }
+/* ============================================================
+ * 班表（黒板）。この画面の主役。
+ * ========================================================== */
+.preview-wrap{
+  background:var(--board); border-radius:var(--r-panel); padding:8px;
+  overflow-x:auto;
+}
+table.matrix{
+  border-collapse:collapse; width:100%;
+  font-family:'Noto Sans TC', sans-serif; font-size:13px; line-height:20px;
+  font-variant-numeric:tabular-nums; color:var(--board-ink-2); white-space:nowrap;
+}
+table.matrix th,table.matrix td{
+  padding:8px 12px; text-align:center; border:none;
+}
+table.matrix tr + tr td{ border-top:1px solid var(--board-rule); }
+/* のれん罫：曜日の区切りだけ縦に通す */
+table.matrix th + th,table.matrix td + td{ border-left:1px solid var(--board-rule); }
+table.matrix th{
+  color:var(--board-ink-2); font-weight:400; font-size:12px; line-height:16px;
+  padding-bottom:12px;
+}
+table.matrix th .th-dow{ display:block; font-size:12px; color:var(--board-ink-3); }
+table.matrix th.sat,table.matrix th.sun{ color:var(--board-ink); }
+table.matrix td.name-col,table.matrix th.name-col{
+  position:sticky; left:0; background:var(--board-2); text-align:left;
+  color:var(--board-ink); font-size:13px; font-weight:500; z-index:2;
+  border-left:none;
+}
+table.matrix th.name-col{ color:var(--board-ink-2); font-weight:400; font-size:12px; }
+table.matrix tr.me td{ background:rgba(199,64,44,.12); }
+table.matrix tr.me td.name-col{ background:var(--board-2); color:var(--chili-on-board); }
+table.matrix td.off,table.matrix td.off-confirmed{ color:var(--board-ink-3); }
+table.matrix td.confirmed{ color:var(--board-ink); }
+table.matrix td.new{ color:var(--chili-on-board); }
+table.matrix td.new::after{ content:none; }
+table.matrix td.overlap{ background:rgba(232,178,61,.16); }
+table.matrix tr.me td.overlap{ background:rgba(232,178,61,.24); }
+table.matrix th.today{ color:var(--board-ink); box-shadow:inset 0 -2px 0 var(--today); }
+table.matrix td.today{ background:rgba(255,255,255,.04); }
+table.matrix tr.me td.today{ background:rgba(199,64,44,.16); }
+.this-week-empty{
+  margin:0; padding:16px; text-align:center; font-size:13px;
+  color:var(--ink-2); background:var(--paper-2);
+  border:1px solid var(--rule); border-radius:var(--r-card);
+}
 
-  .day-card.unavailable{ opacity:.45; }
+/* ---------- 管理頁の班表 ---------- */
+/* 曜日の列はぜんぶ同じ幅。名前と時數だけ固定幅を持つ。 */
+table.admin-matrix{ table-layout:fixed; min-width:880px; }
+table.admin-matrix .name-col{ width:140px; }
+table.admin-matrix .total-col{ width:72px; }
+table.admin-matrix td.na{ color:var(--board-ink-3); }
+/* 時數＝この表でいちばん大事な数字。朱はここにだけ置く。 */
+table.admin-matrix .total-col{
+  color:var(--chili-on-board); font-weight:500; background:var(--board-2);
+  border-left:1px solid var(--board-rule);
+}
+table.admin-matrix th.total-col{ color:var(--board-ink-2); font-weight:400; }
 
-  /* ---------- 工時試算 ---------- */
-  .hours-grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .hours-card{
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:11px;
-    padding:13px 13px 11px; display:flex; flex-direction:column; gap:3px;
-  }
-  .hours-card.primary{ background:var(--ink); border-color:var(--ink); }
-  .hours-card .h-label{ font-size:11px; color:var(--ink-soft); font-weight:700; }
-  .hours-card.primary .h-label{ color:#9fb3a6; }
-  .hours-card .h-value{ display:flex; align-items:baseline; gap:3px; }
-  .hours-card .h-value b{
-    font-family:'DotGothic16', monospace; font-size:27px; line-height:1.1; color:var(--chili-dark);
-  }
-  .hours-card.primary .h-value b{ color:var(--yuzu); }
-  .hours-card .h-unit{ font-size:11px; color:var(--ink-soft); }
-  .hours-card.primary .h-unit{ color:#9fb3a6; }
-  .hours-card .h-sub{ font-size:10px; color:var(--ink-soft); line-height:1.5; }
-  .hours-card.primary .h-sub{ color:#8ba193; }
-  /* 期間を選ぶプルダウン。カードは画面半分ぶんしか幅が無いので、
-     ラベルの下に横いっぱいで敷いて文字を小さめにしてある。 */
-  .h-select{
-    width:100%; margin:1px 0 3px; padding:4px 5px; cursor:pointer;
-    font-family:'Noto Sans TC', sans-serif; font-size:11px; font-weight:700;
-    color:var(--ink); background:var(--paper);
-    border:1.3px solid var(--line-paper); border-radius:6px;
-  }
-  .hours-card.primary .h-select{
-    color:var(--paper); background:#3a2e22; border-color:#4d3f30;
-  }
+/* ============================================================
+ * 管理頁
+ * ========================================================== */
+.admin-bar{
+  display:flex; align-items:center; justify-content:space-between; gap:16px;
+  background:var(--paper-2); border:1px solid var(--rule);
+  border-radius:var(--r-card); padding:12px 16px; min-height:56px;
+}
+.admin-me{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 
-  /* ---------- 本月時數排名 ---------- */
-  .rank-list{ display:flex; flex-direction:column; gap:6px; }
-  .rank-row{
-    display:flex; align-items:center; gap:8px;
-    padding:7px 9px; border-radius:9px;
-    background:var(--paper-2); border:1.3px solid var(--line-paper);
-  }
-  .rank-row.me{ border-color:var(--chili); background:#f3e3d6; }
-  .rank-no{
-    flex:0 0 22px; text-align:center;
-    font-family:'DotGothic16', monospace; font-size:13px; color:var(--ink-soft);
-  }
-  .rank-name{
-    flex:0 0 auto; max-width:38%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-    font-size:12px; font-weight:700; color:var(--ink);
-  }
-  .rank-row .role-chip{ font-size:9px; padding:1px 5px; margin-left:2px; }
-  .rank-bar-wrap{
-    flex:1 1 auto; height:8px; border-radius:5px; background:var(--line-paper); overflow:hidden;
-  }
-  .rank-bar{ display:block; height:100%; background:var(--negi); border-radius:5px; }
-  .rank-row.me .rank-bar{ background:var(--chili); }
-  .rank-hours{
-    flex:0 0 42px; text-align:right;
-    font-family:'DotGothic16', monospace; font-size:13px; color:var(--chili-dark);
-  }
-  .rank-note{ font-size:11px; color:var(--ink-soft); margin:8px 2px 0; }
+/* 週の切り替え：1行に収める */
+.week-nav{ display:flex; align-items:center; gap:8px; }
+/* 週の見出し。漢字と数字が混ざるので看板書体（DotGothic16）は使わない。 */
+.week-label{
+  font-size:16px; color:var(--ink); font-variant-numeric:tabular-nums;
+  padding:0 8px;
+}
+.week-quick{ display:flex; gap:8px; margin-left:auto; }
+.quick-btn{ color:var(--ink-2); }
 
-  /* ============================================================
-   * 管理員頁（admin.html）
-   * ========================================================== */
-  body.admin-body{ align-items:flex-start; }
-  .desk{
-    width:100%; max-width:920px; min-height:100vh;
-    background:var(--paper); position:relative;
-    box-shadow:0 0 60px rgba(0,0,0,0.5); overflow-x:hidden; padding-bottom:40px;
-  }
-  .admin-bar{
-    display:flex; align-items:center; justify-content:space-between; gap:10px;
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:10px;
-    padding:10px 12px;
-  }
-  .admin-me{ display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
-  .admin-badge{
-    font-family:'DotGothic16', monospace; font-size:9.5px; letter-spacing:.12em;
-    background:var(--chili); color:var(--paper); padding:3px 8px 2px; border-radius:3px;
-  }
-  .admin-bar .btn-link{ padding:0 4px; }
+/* 試算表リンク */
+.sheet-link-row{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:12px; }
+.sheet-link-note{ font-size:13px; color:var(--ink-3); }
 
-  .week-nav{
-    display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:9px;
-  }
-  .week-btn{
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:8px;
-    padding:9px 13px; font-family:'Noto Sans TC', sans-serif; font-size:12.5px;
-    font-weight:700; color:var(--ink); cursor:pointer;
-  }
-  .week-btn:active{ background:var(--line-paper); }
-  .week-label{
-    font-family:'DotGothic16', monospace; font-size:13px; color:var(--chili-dark); font-weight:700;
-  }
-  .week-quick{ display:flex; gap:8px; }
-  .quick-btn{
-    background:transparent; border:1.4px dashed var(--line-paper); border-radius:7px;
-    padding:6px 12px; font-size:11.5px; color:var(--ink-soft); cursor:pointer;
-    font-family:'Noto Sans TC', sans-serif;
-  }
-  .quick-btn:active{ border-color:var(--chili); color:var(--chili); }
+/* ---------- AI 自動排班 ---------- */
+.as-draft-bar{ display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:12px; }
+.as-draft-target{ font-family:'Noto Sans TC', sans-serif; font-size:13px; color:var(--ink-2); }
+.as-draft-actions{ display:flex; align-items:center; gap:16px; margin-top:16px; }
 
-  table.admin-matrix{ font-size:10.4px; width:100%; }
-  table.admin-matrix td.na{ color:#5b6b62; }
-  table.admin-matrix .total-col{
-    color:var(--yuzu); font-weight:700; background:#1b2a22;
-  }
+/* 草案の表は1マスに時刻2つと「休」が入るので、読取専用の班表より広く取る。 */
+table.as-draft-table{ min-width:1100px; }
+table.as-draft-table .total-col{ width:88px; }
+table.as-draft-table td.as-draft-cell{ padding:4px 8px; vertical-align:middle; }
+.as-draft-block{ display:flex; flex-direction:column; align-items:center; gap:4px; }
+.as-draft-times{ display:flex; align-items:center; gap:2px; }
+.as-draft-time{
+  width:56px; background:var(--board-2); border:1px solid var(--board-rule);
+  border-radius:var(--r-tag); color:var(--board-ink);
+  font-family:'Noto Sans TC', sans-serif; font-size:12px;
+  font-variant-numeric:tabular-nums; text-align:center;
+  height:24px; line-height:16px; padding:0 4px;
+  appearance:none; -webkit-appearance:none; color-scheme:dark;
+}
+.as-draft-time:focus{ outline:2px solid var(--chili-on-board); outline-offset:1px; }
+.as-draft-off{
+  background:transparent; color:var(--board-ink-3);
+  border:1px solid var(--board-rule); border-radius:var(--r-tag);
+  font-family:'Noto Sans TC', sans-serif; font-size:12px; font-weight:500;
+  padding:2px 8px; cursor:pointer;
+  transition:background-color 140ms var(--ease), color 140ms var(--ease);
+}
+.as-draft-off:hover{ color:var(--board-ink); }
+/* 排休で確定している日。操作ではなく状態なので塗る。 */
+.as-draft-off.is-on{
+  background:rgba(91,122,150,.24); color:#c3d2df; border-color:transparent;
+}
+/* 開早担当の印。黄はこの役割にだけ使う。 */
+.as-opener-badge{
+  background:var(--today); color:#2b2007; font-weight:500; cursor:pointer;
+}
 
-  .roster-list{ display:flex; flex-direction:column; gap:5px; }
-  .roster-row{
-    display:flex; align-items:center; gap:10px;
-    background:var(--paper-2); border:1.4px solid var(--line-paper);
-    border-radius:8px; padding:8px 11px; font-size:12px;
-  }
-  .roster-row .r-name{ font-weight:700; flex:0 0 84px; }
-  .roster-row .r-role{ font-size:10.5px; color:var(--ink-soft); flex:0 0 66px; }
-  .roster-row .r-email{
-    font-family:'DotGothic16', monospace; font-size:10.5px; color:var(--negi);
-    flex:1; text-align:right; word-break:break-all;
-  }
-  .roster-row.unbound{ border-style:dashed; }
-  .roster-row.unbound .r-email{ color:var(--ink-soft); }
+.as-shortages{ margin-top:16px; display:flex; flex-direction:column; gap:4px; }
+.as-shortage-row,.as-shortage-ok{
+  display:flex; align-items:flex-start; gap:8px;
+  margin:0; font-size:13px; line-height:20px; font-weight:400;
+}
+.as-shortage-row{ color:var(--warn); }
+.as-shortage-ok{ color:var(--ok); }
+.as-shortage-row::before,.as-shortage-ok::before{
+  content:""; width:16px; height:16px; flex:0 0 16px; margin-top:2px;
+  background-color:currentColor;
+  -webkit-mask:var(--i) center / 16px 16px no-repeat;
+          mask:var(--i) center / 16px 16px no-repeat;
+}
+.as-shortage-row::before{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); }
+.as-shortage-ok::before{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
 
-  @media (max-width:520px){
-    .roster-row{ flex-wrap:wrap; }
-    .roster-row .r-email{ flex:1 0 100%; text-align:left; }
-  }
+/* ---------- 折りたたみ ---------- */
+.fold{
+  background:var(--paper-2); border:1px solid var(--rule);
+  border-radius:var(--r-card); overflow:hidden;
+}
+.fold-summary{
+  display:flex; align-items:center; gap:8px;
+  padding:12px 16px; min-height:48px; cursor:pointer; list-style:none;
+  font-family:'Noto Sans TC', sans-serif;
+  transition:background-color 140ms var(--ease);
+}
+.fold-summary:hover{ background:var(--paper); }
+.fold-summary::-webkit-details-marker{ display:none; }
+.fold-summary::marker{ content:''; }
+.fold-summary::after{
+  content:""; width:16px; height:16px; margin-left:auto;
+  background-color:var(--ink-3);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+          mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18l6-6-6-6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  transition:transform 140ms var(--ease);
+}
+.fold[open] .fold-summary::after{ transform:rotate(90deg); }
+.fold-summary .num{ font-family:'DotGothic16', monospace; color:var(--chili); font-size:14px; }
+.fold-summary .i{ color:var(--ink-3); }
+.fold-title{ font-family:'Noto Serif TC', serif; font-size:16px; color:var(--ink); font-weight:600; }
+.fold-sub{ font-size:13px; color:var(--ink-3); }
+.fold-body{ padding:16px; border-top:1px solid var(--rule); }
+.fold-body .note{ margin-top:16px; }
 
-  /* ---------- 登入處理中 ---------- */
-  .gate-busy{
-    display:flex; align-items:center; justify-content:center; gap:9px;
-    min-height:44px; font-size:12.5px; color:var(--ink-soft); font-weight:700;
-  }
-  .gate-busy[hidden]{ display:none; }
-  .spinner{
-    width:15px; height:15px; flex:0 0 auto; border-radius:50%;
-    border:2px solid var(--line-paper); border-top-color:var(--chili);
-    animation:spin .7s linear infinite;
-  }
-  @keyframes spin{ to{ transform:rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce){
-    .spinner{ animation:none; border-top-color:var(--chili); }
-  }
+/* ---------- 設定の表 ---------- */
+.as-block{ margin-bottom:24px; }
+.as-block-title{ font-size:13px; font-weight:500; color:var(--ink-2); margin-bottom:8px; }
+/* 表のぶんだけの幅で持つ。余った紙を器にしない。 */
+.as-wrap{
+  background:var(--paper); border:1px solid var(--rule);
+  border-radius:var(--r-ctl); padding:8px; overflow-x:auto;
+  width:max-content; max-width:100%;
+}
+table.as-table{
+  border-collapse:collapse; font-family:'Noto Sans TC', sans-serif;
+  font-size:13px; color:var(--ink); white-space:nowrap;
+}
+table.as-table th,table.as-table td{ padding:4px 8px; border:none; text-align:center; }
+table.as-table tr + tr td{ border-top:1px solid var(--rule); }
+table.as-table th{
+  font-size:12px; line-height:16px; color:var(--ink-3); font-weight:400;
+  padding-bottom:8px;
+}
+table.as-table input:not([type="checkbox"]),table.as-table select{
+  appearance:none; -webkit-appearance:none;
+  background:var(--paper-2); border:1px solid var(--rule);
+  border-radius:var(--r-tag); padding:4px 8px; height:32px; line-height:20px;
+  font-family:'Noto Sans TC', sans-serif; font-size:13px; font-weight:400;
+  font-variant-numeric:tabular-nums;
+  color:var(--ink); text-align:center; width:100%;
+  transition:border-color 140ms var(--ease);
+}
+table.as-table input:focus,table.as-table select:focus{
+  outline:none; border-color:var(--chili);
+}
+table.as-table input[type="text"]{ width:48px; }
+table.as-table input[type="time"]{ width:80px; }
+table.as-table input.as-name,table.as-table input.as-note{ width:96px; text-align:left; }
+/* 一覧の「啟用」は列ぜんぶに並ぶので朱は使わない（朱は主操作だけ）。 */
+table.as-table input.as-enabled{
+  width:16px; height:16px; accent-color:var(--ink); cursor:pointer;
+}
+table.as-table .as-del{
+  display:inline-flex; align-items:center; justify-content:center;
+  width:28px; height:28px; border:none; background:transparent;
+  color:var(--ink-3); border-radius:var(--r-tag); cursor:pointer;
+  transition:color 140ms var(--ease), background-color 140ms var(--ease);
+}
+table.as-table .as-del:hover{ color:var(--chili); background:var(--chili-soft); }
+button.as-add{
+  display:inline-flex; align-items:center; gap:8px;
+  margin-top:8px; font-size:13px; text-decoration:none;
+}
+button.as-add:hover{ color:var(--chili-dark); }
 
-  /* ---------- 致命錯誤的可見提示（手機上看不到 console） ---------- */
-  .fatal-error{
-    position:fixed; left:0; right:0; bottom:0; z-index:9999; display:none;
-    background:var(--chili-dark); color:#ffe4dd;
-    font-family:'DotGothic16', monospace; font-size:11px; line-height:1.6;
-    padding:10px 12px calc(10px + env(safe-area-inset-bottom));
-    word-break:break-word; white-space:pre-wrap;
-    box-shadow:0 -3px 12px rgba(0,0,0,.4);
-  }
+/* ---------- LINE 催繳・提交通知 ---------- */
+.remind-card{
+  background:var(--paper-2); border:1px solid var(--rule);
+  border-radius:var(--r-card); padding:16px;
+}
+.remind-switch{
+  display:flex; align-items:center; gap:12px; cursor:pointer;
+  font-size:14px; color:var(--ink); line-height:20px;
+}
+.remind-switch input{
+  width:16px; height:16px; flex:0 0 16px; accent-color:var(--chili); cursor:pointer;
+}
+.remind-fields{ display:flex; gap:12px; margin:16px 0 0; }
+.remind-field{
+  flex:1; display:flex; flex-direction:column; gap:4px;
+  background:var(--paper); border:1px solid var(--rule);
+  border-radius:var(--r-ctl); padding:8px 12px;
+}
+.remind-field .rf-label{ font-size:12px; line-height:16px; color:var(--ink-3); }
+.remind-field select,.remind-field input{
+  appearance:none; -webkit-appearance:none; border:none; background:transparent;
+  width:100%; font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:500;
+  color:var(--ink); cursor:pointer;
+}
+.remind-field select:focus,.remind-field input:focus{ outline:none; }
+.remind-hint{ font-size:13px; line-height:20px; color:var(--ink-2); margin:12px 0 16px; }
+.remind-msg{ font-size:13px; line-height:20px; margin:12px 0 0; min-height:20px; color:var(--ink-2); }
+.remind-msg.ok{ color:var(--ok); }
+.remind-msg.warn{ color:var(--warn); }
+.remind-msg.error{ color:var(--chili-dark); }
 
-  /* ---------- 管理員兼員工のときだけ出る管理頁リンク ---------- */
-  .admin-link-row{
-    display:flex; align-items:center; gap:8px; flex-wrap:wrap;
-    margin-top:10px; padding-top:10px; border-top:1.4px dashed var(--line-paper);
-  }
-  .admin-link-row a{
-    font-size:11.5px; font-weight:700; color:var(--chili-dark); text-decoration:none;
-    border-bottom:1px solid var(--chili-dark);
-  }
+.remind-preview{ margin-top:16px; display:flex; flex-direction:column; gap:4px; }
+.remind-preview-head{ font-size:13px; color:var(--ink-2); margin-bottom:4px; }
+.remind-preview .remind-row,.roster-row,.ov-row,.rank-row{
+  display:flex; align-items:center; gap:12px; min-height:36px;
+  background:var(--paper-2); border:1px solid var(--rule);
+  border-radius:var(--r-ctl); padding:8px 12px; font-size:13px;
+}
+.remind-preview label.remind-row{ cursor:pointer; }
+.remind-preview label.remind-row.off{ color:var(--ink-3); cursor:default; }
+.remind-preview .rr-name{ font-weight:500; flex:0 0 96px; }
+.remind-preview .rr-missing{ flex:1; color:var(--ink-2); }
+.remind-preview .rr-mention{
+  color:var(--ink-3); background:var(--paper); border:1px solid var(--rule);
+}
+.remind-preview .rr-mention.on{ color:var(--ok); border-color:transparent; background:rgba(63,122,88,.12); }
+.remind-preview .rr-pick{
+  width:16px; height:16px; flex:0 0 16px; accent-color:var(--chili); cursor:pointer;
+}
+.remind-preview .rr-pick:disabled{ cursor:default; }
+.remind-empty{
+  font-size:13px; line-height:20px; color:var(--ink-2); background:var(--paper-2);
+  border:1px solid var(--rule); border-radius:var(--r-ctl); padding:12px;
+}
+.remind-actions{ display:flex; justify-content:flex-end; margin-top:12px; }
+.remind-actions .btn-link{ color:var(--ink-2); }
 
-  /* ---------- 管理頁：試算表への直リンク ---------- */
-  .sheet-link-row{
-    display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px;
-  }
-  .sheet-link-row a{
-    display:inline-block; font-size:12px; font-weight:700; text-decoration:none;
-    color:var(--paper); background:var(--negi);
-    padding:8px 14px; border-radius:8px;
-    box-shadow:0 2px 0 rgba(0,0,0,.25);
-    transition:transform .08s ease, box-shadow .08s ease;
-  }
-  .sheet-link-row a:active{ transform:translateY(2px); box-shadow:none; }
-  .sheet-link-note{ font-size:10.5px; color:var(--ink-soft); }
+.setup-row{
+  display:flex; align-items:center; justify-content:space-between; gap:16px;
+  min-height:32px; font-size:13px;
+}
+.setup-row + .setup-row{ border-top:1px solid var(--rule); }
+.setup-row b{ font-weight:500; }
+.setup-row b.ok{ color:var(--ok); }
+.setup-row b.ng{ color:var(--chili-dark); }
+.setup-hint{ margin-top:12px; padding-top:12px; border-top:1px solid var(--rule); }
+.setup-hint code.wrap{ word-break:break-all; }
 
-  /* ---------- 管理員兼員工：どちらの畫面に入るかを選ぶ ---------- */
-  .choose-grid{
-    display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:6px;
-  }
-  .choose-btn{
-    display:flex; flex-direction:column; align-items:center; justify-content:center;
-    gap:6px; min-height:104px; padding:16px 10px; cursor:pointer;
-    background:var(--paper); border:1.8px solid var(--line-paper); border-radius:12px;
-    text-decoration:none; color:var(--ink);
-    font-family:'Noto Sans TC', sans-serif;
-    transition:transform .08s ease, border-color .12s ease;
-  }
-  .choose-btn:active{ transform:scale(.97); }
-  .choose-btn:hover{ border-color:var(--chili); }
-  .choose-btn .c-title{ font-size:14.5px; font-weight:900; }
-  .choose-btn .c-desc{
-    font-size:10.5px; line-height:1.5; color:var(--ink-soft); text-align:center;
-  }
-  /* 左＝員工（既定の入口）を主役に */
-  #chooseStaff{ background:var(--chili); border-color:var(--chili-dark); }
-  #chooseStaff .c-title{ color:var(--paper); }
-  #chooseStaff .c-desc{ color:#ffd9d0; }
+/* ---------- 名簿 ---------- */
+.roster-list{ display:flex; flex-direction:column; gap:4px; }
+.roster-row .r-name{ font-weight:500; flex:0 0 96px; }
+.roster-row .r-role{ color:var(--ink-3); flex:0 0 72px; }
+.roster-row .r-email{
+  color:var(--ink-2); flex:1; text-align:right; word-break:break-all;
+}
+.roster-row.unbound .r-email{ color:var(--ink-3); }
 
-  .switch-link{
-    font-size:11px; font-weight:700; color:var(--chili-dark);
-    text-decoration:none; border-bottom:1px solid var(--chili-dark);
-  }
+/* ---------- 注記 ---------- */
+/* 注記。中に設定の行（.setup-row）が入ることもあるので block のまま、
+   アイコンは float で先頭に回り込ませる。 */
+.note{
+  font-size:13px; line-height:20px; color:var(--ink-2); background:var(--paper-2);
+  border:1px solid var(--rule); border-radius:var(--r-ctl); padding:12px; margin-top:16px;
+}
+.note > .i{ float:left; color:var(--ink-3); margin:2px 8px 0 0; vertical-align:baseline; }
+.note.is-warn .i{ color:var(--warn); }
+.note code,.gate-text code,.setup-hint code{
+  font-family:'DotGothic16', monospace; font-size:13px;
+  background:var(--paper); border:1px solid var(--rule);
+  border-radius:4px; padding:1px 4px;
+}
 
-  /* ---------- 管理頁：LINE 催繳提醒 ---------- */
-  .remind-card{
-    background:var(--paper-2); border:1.5px solid var(--line-paper);
-    border-radius:10px; padding:13px 14px 14px;
-  }
-  .remind-switch{
-    display:flex; align-items:center; gap:9px; cursor:pointer;
-    font-size:12.5px; font-weight:700; color:var(--ink); line-height:1.5;
-  }
-  .remind-switch input{
-    width:18px; height:18px; flex:0 0 18px; accent-color:var(--chili); cursor:pointer;
-  }
-  .remind-fields{ display:flex; gap:10px; margin:12px 0 0; }
-  .remind-field{
-    flex:1; display:flex; flex-direction:column; gap:4px;
-    background:var(--paper); border:1.5px solid var(--line-paper);
-    border-radius:9px; padding:8px 10px;
-  }
-  .remind-field .rf-label{
-    font-family:'DotGothic16', monospace; font-size:9.5px;
-    letter-spacing:.08em; color:var(--ink-soft);
-  }
-  .remind-field select{
-    appearance:none; -webkit-appearance:none; border:none; background:transparent;
-    width:100%; font-family:'Noto Sans TC', sans-serif; font-size:14px; font-weight:700;
-    color:var(--ink); cursor:pointer;
-  }
-  .remind-hint{ font-size:10.5px; line-height:1.6; color:var(--ink-soft); margin:9px 0 12px; }
-  .remind-msg{ font-size:11.5px; line-height:1.6; margin:9px 0 0; min-height:1em; color:var(--ink-soft); }
-  .remind-msg.ok{ color:var(--negi); font-weight:700; }
-  .remind-msg.warn{ color:var(--chili-dark); }
-  .remind-msg.error{ color:var(--chili); font-weight:700; }
+/* ============================================================
+ * 入口・ログイン（gate）
+ * ========================================================== */
+.gate{ padding:40px 20px; }
+.admin-body .gate{ padding:48px 32px; }
+.gate-card{
+  background:var(--paper-2); border:1px solid var(--rule);
+  border-radius:var(--r-panel); padding:24px; text-align:center;
+  max-width:440px; margin:0 auto;
+}
+.gate-eyebrow{
+  font-family:'Noto Sans TC', sans-serif; font-size:13px; letter-spacing:0;
+  color:var(--chili-dark); margin:0 0 8px; font-weight:500;
+}
+.gate-card h2{
+  font-family:'Noto Serif TC', serif; font-size:20px; line-height:28px;
+  margin:0 0 12px; color:var(--ink); font-weight:600;
+}
+.gate-text{
+  font-size:14px; line-height:24px; color:var(--ink-2); margin:0 0 20px;
+  word-break:keep-all;
+}
+.gate-text b{ color:var(--ink); font-weight:500; }
+.gsi-slot{ display:flex; justify-content:center; min-height:44px; margin-bottom:8px; }
+.gate-error{ font-size:13px; color:var(--chili-dark); margin:12px 0 0; min-height:20px; }
+.gate .btn-link{ margin-top:16px; }
+.gate-busy{
+  display:flex; align-items:center; justify-content:center; gap:8px;
+  min-height:44px; font-size:13px; color:var(--ink-2);
+}
+.gate-busy[hidden]{ display:none; }
+.spinner{
+  width:16px; height:16px; flex:0 0 16px; border-radius:50%;
+  border:2px solid var(--rule-2); border-top-color:var(--chili);
+  animation:spin .8s linear infinite;
+}
+@keyframes spin{ to{ transform:rotate(360deg); } }
 
-  .remind-preview{ margin-top:12px; display:flex; flex-direction:column; gap:5px; }
-  .remind-preview-head{
-    font-size:11px; font-weight:700; color:var(--ink-soft); margin-bottom:2px;
-  }
-  .remind-preview .remind-row{
-    display:flex; align-items:center; gap:10px;
-    background:var(--paper-2); border:1.4px solid var(--line-paper);
-    border-radius:8px; padding:8px 11px; font-size:12px;
-  }
-  .remind-preview .rr-name{ font-weight:700; flex:0 0 84px; }
-  .remind-preview .rr-missing{ font-size:10.5px; color:var(--chili-dark); flex:1; }
-  .remind-preview .rr-mention{
-    font-family:'DotGothic16', monospace; font-size:9.5px; letter-spacing:.06em;
-    padding:2px 7px; border-radius:3px; color:var(--ink-soft);
-    border:1px dashed var(--line-paper);
-  }
-  .remind-preview .rr-mention.on{
-    color:#fff; background:var(--negi); border-color:var(--negi);
-  }
-  .remind-empty{
-    font-size:11.5px; color:var(--ink-soft); background:var(--paper-2);
-    border:1.4px dashed var(--line-paper); border-radius:8px; padding:10px 12px;
-  }
+/* ============================================================
+ * 員工頁（liff-shift.html）
+ * ========================================================== */
+.me-card{
+  background:var(--paper-2); border:1px solid var(--rule); border-radius:var(--r-card);
+  padding:12px 16px; display:flex; flex-direction:column; align-items:flex-start; gap:4px;
+  position:relative;
+}
+.me-main{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.me-name{ font-size:16px; font-weight:500; color:var(--ink); }
+.me-email{ font-size:12px; color:var(--ink-3); word-break:break-all; }
+.me-card .btn-link{ position:absolute; right:12px; bottom:8px; }
+.admin-link-row{
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  margin-top:12px; padding-top:12px; border-top:1px solid var(--rule);
+}
+.line-row{ margin-top:12px; padding-top:12px; border-top:1px solid var(--rule); }
+.line-info{ display:flex; align-items:flex-start; gap:12px; }
+.line-badge{ color:var(--ink-3); background:var(--paper); border:1px solid var(--rule); }
+.line-badge.on{ color:#fff; background:var(--line-green); border-color:transparent; }
+.line-text{ display:flex; flex-direction:column; gap:4px; }
+.line-text b{ font-size:14px; color:var(--ink); font-weight:500; }
+.line-text span{ font-size:13px; line-height:20px; color:var(--ink-2); }
+.btn-line{
+  display:flex; align-items:center; justify-content:center;
+  width:100%; min-height:40px; margin-top:12px; padding:8px 20px; cursor:pointer;
+  background:var(--line-green); color:#fff; border:none; border-radius:var(--r-ctl);
+  font-family:'Noto Sans TC', sans-serif; font-weight:500; font-size:14px;
+  text-decoration:none; transition:background-color 140ms var(--ease);
+}
+.btn-line:hover{ background:#05a648; }
+.btn-line:disabled{ background:var(--paper-2); color:var(--ink-3); cursor:not-allowed; }
+.line-error{ font-size:13px; color:var(--chili-dark); margin:8px 0 0; }
+.copy-week-hint{ font-size:13px; line-height:20px; color:var(--ink-2); margin:0 0 12px; }
 
-  .remind-actions{ display:flex; justify-content:flex-end; }
-  .remind-actions .btn-link{ color:var(--chili-dark); }
+/* 入る画面を選ぶ */
+.choose-grid{ display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:8px; }
+.choose-btn{
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  gap:8px; min-height:104px; padding:16px 12px; cursor:pointer;
+  background:var(--paper); border:1px solid var(--rule); border-radius:var(--r-card);
+  text-decoration:none; color:var(--ink);
+  font-family:'Noto Sans TC', sans-serif;
+  transition:border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.choose-btn:hover{ border-color:var(--rule-2); }
+.choose-btn .c-title{ font-size:15px; font-weight:500; }
+.choose-btn .c-desc{ font-size:13px; line-height:20px; color:var(--ink-2); text-align:center; }
+#chooseStaff{ background:var(--chili); border-color:var(--chili); }
+#chooseStaff .c-title{ color:var(--paper); }
+#chooseStaff .c-desc{ color:rgba(250,246,238,.78); }
 
-  .setup-row{
-    display:flex; align-items:center; justify-content:space-between; gap:10px;
-    padding:3px 0; font-size:11px;
-  }
-  .setup-row b.ok{ color:var(--negi); }
-  .setup-row b.ng{ color:var(--chili); }
-  .setup-hint{ margin-top:7px; padding-top:7px; border-top:1px dashed var(--line-paper); }
-  .setup-hint code.wrap{ word-break:break-all; }
+/* 7日ストリップ */
+.week-note{ font-size:13px; color:var(--ink-2); margin:0 0 12px; }
+.week-note b{ color:var(--chili-dark); font-weight:500; }
+.day-strip{ display:grid; grid-template-columns:repeat(7,1fr); gap:4px; }
+.day-card{
+  background:var(--paper-2); border:1px solid var(--rule); border-radius:var(--r-ctl);
+  padding:8px 4px; text-align:center; cursor:pointer;
+  display:flex; flex-direction:column; align-items:center; gap:4px;
+  transition:background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.day-card .dow{ font-size:12px; color:var(--ink-3); }
+.day-card .mnum{ font-size:12px; color:var(--ink-3); line-height:1; min-height:12px; }
+.day-card .dnum{ font-size:16px; font-weight:500; font-variant-numeric:tabular-nums; }
+.day-card .mark{
+  font-size:12px; line-height:16px; color:var(--ink-3);
+  min-height:16px; display:flex; align-items:center; justify-content:center;
+}
+.day-card.sat .dow{ color:var(--off); }
+.day-card.sun .dow{ color:var(--chili); }
+.day-card.has-shift{ background:var(--paper); border-color:var(--chili); }
+.day-card.has-shift .mark{ color:var(--chili-dark); }
+.day-card.has-off{ background:var(--paper); border-color:var(--rule-2); }
+.day-card.has-off .mark{ color:var(--off); }
+.day-card.unavailable{ opacity:.45; }
 
-  /* ---------- 員工頁：LINE 連結 ---------- */
-  .line-row{
-    margin-top:10px; padding-top:10px;
-    border-top:1.4px dashed var(--line-paper);
-  }
-  .line-info{ display:flex; align-items:flex-start; gap:9px; }
-  .line-badge{
-    flex:0 0 auto; font-family:'DotGothic16', monospace; font-size:9.5px;
-    letter-spacing:.08em; padding:3px 7px; border-radius:4px; margin-top:1px;
-    color:var(--ink-soft); background:var(--paper-2);
-    border:1.2px solid var(--line-paper);
-  }
-  .line-badge.on{ color:#fff; background:#06c755; border-color:#06c755; }
-  .line-text{ display:flex; flex-direction:column; gap:2px; }
-  .line-text b{ font-size:12.5px; color:var(--ink); }
-  .line-text span{ font-size:10.5px; line-height:1.6; color:var(--ink-soft); }
-  .btn-line{
-    display:block; width:100%; margin-top:10px; cursor:pointer;
-    background:#06c755; color:#fff; border:none; border-radius:9px;
-    padding:11px 18px; font-family:'Noto Sans TC', sans-serif;
-    font-weight:700; font-size:13px; box-shadow:0 3px 0 #05a648;
-    transition:transform .08s ease, box-shadow .08s ease;
-  }
-  .btn-line{ text-decoration:none; text-align:center; }   /* <a> で使う場合 */
-  .btn-line:active{ transform:translateY(2px); box-shadow:0 1px 0 #05a648; }
-  .btn-line:disabled{ background:#c8bfa9; box-shadow:none; cursor:not-allowed; }
-  .line-error{ font-size:11px; color:var(--chili); margin:8px 0 0; }
+/* 送信バー */
+.submit-bar{
+  position:fixed; bottom:0; left:50%; transform:translateX(-50%);
+  width:100%; max-width:440px; background:var(--paper);
+  border-top:1px solid var(--rule);
+  padding:12px 20px calc(16px + env(safe-area-inset-bottom));
+  display:flex; gap:12px; align-items:center; z-index:30;
+}
+.submit-bar .count{ font-size:13px; color:var(--ink-2); flex:1; }
+.submit-bar .count b{ color:var(--chili); font-size:16px; font-weight:500; }
+.submit-bar .btn-submit{ width:auto; }
 
-  /* ---------- 員工頁：套用上週的班表 ---------- */
-  .btn-copy-week{
-    display:block; width:100%; margin:0 0 6px; cursor:pointer;
-    background:var(--paper-2); color:var(--ink);
-    border:1.6px solid var(--line-paper); border-radius:9px;
-    padding:11px 16px; font-family:'Noto Sans TC', sans-serif;
-    font-weight:700; font-size:13px;
-    transition:transform .08s ease, border-color .12s ease;
-  }
-  .btn-copy-week:active{ transform:scale(.98); border-color:var(--chili); }
-  .btn-copy-week:disabled{ color:var(--ink-soft); cursor:not-allowed; opacity:.7; }
-  .copy-week-hint{
-    font-size:10.5px; line-height:1.6; color:var(--ink-soft); margin:0 0 10px;
-  }
+/* ボトムシート */
+.overlay{
+  position:fixed; inset:0; background:rgba(18,17,15,.5); z-index:40;
+  opacity:0; pointer-events:none; transition:opacity 180ms var(--ease);
+}
+.overlay.show{ opacity:1; pointer-events:auto; }
+.sheet{
+  position:fixed; left:50%; bottom:0; transform:translate(-50%,100%);
+  width:100%; max-width:440px; background:var(--paper);
+  border-radius:var(--r-panel) var(--r-panel) 0 0; z-index:41;
+  padding:8px 20px calc(24px + env(safe-area-inset-bottom));
+  transition:transform 300ms var(--ease);
+  box-shadow:0 -8px 24px rgba(0,0,0,.06);
+  max-height:88vh; overflow-y:auto;
+}
+.sheet.show{ transform:translate(-50%,0); }
+.sheet .grabber{ width:32px; height:4px; background:var(--rule-2); border-radius:2px; margin:8px auto 16px; }
+.sheet h3{ font-family:'Noto Serif TC', serif; font-size:18px; margin:0 0 4px; font-weight:600; }
+.sheet .sheet-sub{ font-size:13px; color:var(--ink-2); margin:0 0 16px; }
+.preset-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
+.preset{
+  border:1px solid var(--rule); background:var(--paper-2); border-radius:var(--r-ctl);
+  padding:12px; text-align:left; cursor:pointer;
+  transition:background-color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.preset .p-name{ font-size:13px; font-weight:500; display:block; }
+.preset .p-time{ font-size:13px; color:var(--ink-2); font-variant-numeric:tabular-nums; }
+.preset.active{ background:var(--ink); border-color:var(--ink); }
+.preset.active .p-name,.preset.active .p-time{ color:var(--paper); }
+.divider-label{ font-size:13px; color:var(--ink-3); text-align:center; margin:0 0 12px; position:relative; }
+.divider-label::before,.divider-label::after{
+  content:""; position:absolute; top:50%; width:36%; height:1px; background:var(--rule);
+}
+.divider-label::before{ left:0; }
+.divider-label::after{ right:0; }
+.time-row{ display:flex; align-items:stretch; gap:12px; margin-bottom:8px; }
+.time-field{
+  flex:1; border:1px solid var(--rule); border-radius:var(--r-ctl);
+  padding:8px 12px; background:var(--paper-2);
+}
+.time-field.custom-active{ border-color:var(--chili); }
+.time-field label{ display:block; font-size:12px; color:var(--ink-3); margin-bottom:4px; }
+.time-field select{
+  width:100%; border:none; background:transparent;
+  font-family:'Noto Sans TC', sans-serif; font-size:16px;
+  font-variant-numeric:tabular-nums; color:var(--ink);
+  appearance:none; -webkit-appearance:none;
+}
+.range-hint{ font-size:13px; color:var(--ink-2); margin:0 0 12px; }
+.range-hint b{ color:var(--chili-dark); font-weight:500; }
+.off-btn{
+  width:100%; min-height:40px; background:var(--paper-2); color:var(--ink);
+  border:1px solid var(--rule-2); border-radius:var(--r-ctl);
+  padding:8px; font-weight:500; font-size:14px; margin-bottom:16px; cursor:pointer;
+  transition:background-color 140ms var(--ease), color 140ms var(--ease);
+}
+.off-btn.active{ background:var(--off); color:#fff; border-color:transparent; }
+.sheet-actions{ display:flex; gap:12px; }
+.sheet-actions .btn-ok{ flex:1; }
 
-  /* ---------- 管理頁：折りたたみセクション（普段は見ない情報を畳む） ---------- */
-  .fold{
-    background:var(--paper-2); border:1.5px solid var(--line-paper);
-    border-radius:10px; overflow:hidden;
-  }
-  .fold-summary{
-    display:flex; align-items:baseline; gap:8px;
-    padding:12px 14px; cursor:pointer; list-style:none;
-    font-family:'Noto Sans TC', sans-serif;
-  }
-  /* 既定の三角を消して、自前の ▸ を右端に置く */
-  .fold-summary::-webkit-details-marker{ display:none; }
-  .fold-summary::marker{ content:''; }
-  .fold-summary::after{
-    content:'▸'; margin-left:auto; color:var(--chili);
-    font-size:13px; transition:transform .15s ease;
-  }
-  .fold[open] .fold-summary::after{ transform:rotate(90deg); }
-  .fold-summary .num{
-    font-family:'DotGothic16', monospace; color:var(--chili); font-size:13px;
-  }
-  .fold-title{ font-family:'Noto Serif TC', serif; font-size:15px; color:var(--ink); }
-  .fold-sub{ font-size:10.5px; color:var(--ink-soft); }
-  .fold-body{
-    padding:0 14px 14px; border-top:1.4px dashed var(--line-paper);
-    margin-top:-1px; padding-top:12px;
-  }
-  .fold-body .note{ margin-top:10px; }
+/* 重なりのまとめ */
+.overlap-summary{ margin-top:12px; }
+.overlap-summary .ov-title{ font-size:13px; color:var(--ink-2); margin:0 0 8px; }
+.ov-row{ margin-bottom:4px; }
+.ov-row .ov-date{ color:var(--chili-dark); font-weight:500; flex:0 0 auto; font-variant-numeric:tabular-nums; }
+.ov-row .ov-time{ color:var(--ink-2); flex:0 0 auto; font-variant-numeric:tabular-nums; }
+.ov-row .ov-names{ flex:1; text-align:right; color:var(--ink); }
+.ov-row .ov-names b{ color:var(--ok); font-weight:500; }
+.ov-empty{ font-size:13px; color:var(--ink-3); }
 
-  /* ---------- 管理頁：AI 自動排班（設定3ブロック） ---------- */
-  .as-block{ margin-bottom:16px; }
-  .as-block-title{
-    font-size:11.5px; font-weight:700; color:var(--ink-soft); margin-bottom:6px;
-  }
-  .as-wrap{ background:var(--paper); padding:6px; border:1.4px solid var(--line-paper); }
-  table.as-table{
-    border-collapse:collapse; font-family:'Noto Sans TC', sans-serif;
-    font-size:11px; color:var(--ink); white-space:nowrap;
-  }
-  table.as-table th, table.as-table td{
-    padding:4px 5px; border:1px solid var(--line-paper); text-align:center;
-  }
-  table.as-table th{ font-size:9.5px; color:var(--ink-soft); font-weight:700; line-height:1.3; }
-  table.as-table input:not([type="checkbox"]), table.as-table select{
-    appearance:none; -webkit-appearance:none; border:none; background:transparent;
-    font-family:'Noto Sans TC', sans-serif; font-size:12px; font-weight:700;
-    color:var(--ink); text-align:center; width:100%;
-  }
-  table.as-table input:focus, table.as-table select:focus{ outline:none; }
-  table.as-table input[type="text"]{ width:40px; }
-  table.as-table input[type="time"]{ width:64px; }
-  table.as-table input.as-name{ width:72px; text-align:left; }
-  table.as-table input.as-note{ width:72px; text-align:left; }
-  table.as-table input.as-enabled{
-    width:16px; height:16px; accent-color:var(--chili); cursor:pointer;
-  }
-  table.as-table .as-del{
-    border:none; background:transparent; color:var(--chili); cursor:pointer;
-    font-size:13px; padding:2px 4px;
-  }
-  button.as-add{ margin-top:4px; font-size:11.5px; }
+/* 工時試算 */
+.hours-grid{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.hours-card{
+  background:var(--paper-2); border:1px solid var(--rule); border-radius:var(--r-card);
+  padding:16px; display:flex; flex-direction:column; gap:4px;
+}
+.hours-card.primary{ background:var(--board); border-color:var(--board); }
+.hours-card .h-label{ font-size:12px; color:var(--ink-3); }
+.hours-card.primary .h-label{ color:var(--board-ink-3); }
+.hours-card .h-value{ display:flex; align-items:baseline; gap:4px; }
+.hours-card .h-value b{
+  font-size:28px; line-height:32px; font-weight:500;
+  font-variant-numeric:tabular-nums; color:var(--ink);
+}
+.hours-card.primary .h-value b{ color:var(--chili-on-board); }
+.hours-card .h-unit{ font-size:13px; color:var(--ink-3); }
+.hours-card.primary .h-unit{ color:var(--board-ink-3); }
+.hours-card .h-sub{ font-size:12px; color:var(--ink-3); line-height:16px; }
+.hours-card.primary .h-sub{ color:var(--board-ink-3); }
+.h-select{
+  width:100%; margin:4px 0; padding:4px 8px; min-height:32px; cursor:pointer;
+  font-family:'Noto Sans TC', sans-serif; font-size:13px; font-weight:400;
+  color:var(--ink); background:var(--paper);
+  border:1px solid var(--rule); border-radius:var(--r-tag);
+}
+.hours-card.primary .h-select{
+  color:var(--board-ink); background:var(--board-2); border-color:var(--board-rule);
+}
 
-  /* ---------- 管理頁：AI 自動排班（草案の生成・手直し／STEP5） ---------- */
-  .as-draft-bar{ display:flex; flex-direction:column; align-items:flex-start; gap:6px; margin-bottom:4px; }
-  .as-draft-target{
-    font-family:'DotGothic16', monospace; font-size:12px; color:var(--ink-soft);
-  }
+/* 時數ランキング */
+.rank-list{ display:flex; flex-direction:column; gap:4px; }
+.rank-row.me{ border-color:var(--chili); background:var(--chili-soft); }
+.rank-no{ flex:0 0 24px; text-align:center; color:var(--ink-3); font-variant-numeric:tabular-nums; }
+.rank-name{
+  flex:0 0 auto; max-width:38%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-weight:500; color:var(--ink);
+}
+.rank-row .role-chip{ font-size:12px; }
+.rank-bar-wrap{ flex:1 1 auto; height:4px; border-radius:2px; background:var(--rule-2); overflow:hidden; }
+.rank-bar{ display:block; height:100%; background:var(--ink-3); border-radius:2px; }
+.rank-row.me .rank-bar{ background:var(--chili); }
+.rank-hours{ flex:0 0 48px; text-align:right; color:var(--ink); font-variant-numeric:tabular-nums; }
+.rank-note{ font-size:13px; color:var(--ink-3); margin:12px 0 0; }
 
-  /* 草案の表は読取専用の table.matrix と同じ家族（暗い・差し込み見た目）。
-     セルの中身だけ編集可能にする。 */
-  table.as-draft-table td.as-draft-cell{ padding:4px 5px; vertical-align:middle; }
-  .as-draft-block{
-    display:flex; flex-direction:column; align-items:center; gap:3px;
-  }
-  .as-draft-times{ display:flex; align-items:center; gap:2px; }
-  .as-draft-time{
-    width:58px; background:#1b2a22; border:1px solid #2c3a32; border-radius:3px;
-    color:#d8d2c2; font-family:'DotGothic16', monospace; font-size:9px;
-    padding:1px 2px; appearance:none; -webkit-appearance:none;
-  }
-  .as-draft-time:focus{ outline:1.5px solid var(--yuzu); }
-  .as-draft-off{
-    background:var(--chili-dark); color:var(--paper); border:none; border-radius:4px;
-    font-family:'Noto Sans TC', sans-serif; font-size:9.5px; font-weight:700;
-    padding:2px 6px; cursor:pointer;
-  }
-  .as-draft-off:active{ transform:translateY(1px); }
-  .as-opener-badge{
-    display:inline-block; background:var(--yuzu); color:#2b2007;
-    font-family:'Noto Sans TC', sans-serif; font-size:9px; font-weight:900;
-    border-radius:3px; padding:1px 5px; cursor:pointer;
-  }
-  .as-opener-badge:active{ transform:translateY(1px); }
+/* タブ */
+.tab-bar{
+  display:flex; gap:0; padding:0 20px; margin:0 0 16px;
+  border-bottom:1px solid var(--rule);
+}
+.tab-btn{
+  flex:1; padding:12px 8px; min-height:44px; border:none; cursor:pointer;
+  background:transparent; color:var(--ink-2);
+  font-family:'Noto Sans TC', sans-serif; font-size:15px; font-weight:400;
+  border-bottom:2px solid transparent; margin-bottom:-1px;
+  transition:color 140ms var(--ease), border-color 140ms var(--ease);
+}
+.tab-btn.is-on{ color:var(--ink); border-bottom-color:var(--chili); font-weight:500; }
+.tab-panel[hidden]{ display:none; }
 
-  .as-shortages{ margin-top:10px; display:flex; flex-direction:column; gap:4px; }
-  .as-shortage-row{
-    margin:0; font-size:12px; line-height:1.5; color:var(--chili-dark); font-weight:700;
-  }
-  .as-shortage-ok{ margin:0; font-size:12px; color:var(--negi); font-weight:700; }
+/* 薪資模擬 */
+.hero-tile{
+  background:var(--board); border-radius:var(--r-panel); padding:16px;
+  display:flex; align-items:center; gap:16px;
+}
+.hero-ring-wrap{ position:relative; width:80px; height:80px; flex:0 0 80px; }
+.hero-ring{ width:80px; height:80px; transform:rotate(-90deg); }
+.hero-ring-bg{ fill:none; stroke:var(--board-rule); stroke-width:8; }
+.hero-ring-fg{
+  fill:none; stroke:var(--chili-on-board); stroke-width:8; stroke-linecap:round;
+  transition:stroke-dashoffset 300ms var(--ease);
+}
+.hero-ring-pct{
+  position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+  font-size:14px; font-variant-numeric:tabular-nums; color:var(--board-ink);
+}
+.hero-text{ display:flex; flex-direction:column; gap:4px; min-width:0; }
+.hero-label{ font-size:12px; color:var(--board-ink-3); }
+.hero-amount{ display:flex; align-items:baseline; gap:4px; }
+.hero-amount b{
+  font-size:28px; line-height:32px; font-weight:500;
+  font-variant-numeric:tabular-nums; color:var(--chili-on-board);
+}
+.hero-unit{ font-size:13px; color:var(--board-ink-3); }
+.hero-sub{ font-size:12px; color:var(--board-ink-3); line-height:16px; }
+.chip-strip{ display:flex; gap:8px; margin-top:12px; overflow-x:auto; padding-bottom:4px; }
+.chip{
+  flex:0 0 auto; display:flex; flex-direction:column; gap:4px;
+  background:var(--paper-2); border:1px solid var(--rule); border-radius:var(--r-ctl);
+  padding:8px 12px; min-width:88px;
+}
+.chip-label{ font-size:12px; color:var(--ink-3); }
+.chip-value{ font-size:14px; color:var(--ink); font-variant-numeric:tabular-nums; }
+.need-grid{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+.need-tile{
+  background:var(--paper-2); border:1px solid var(--rule); border-radius:var(--r-card);
+  padding:12px; display:flex; flex-direction:column; gap:4px;
+}
+.need-name{ font-size:14px; font-weight:500; color:var(--ink); }
+.need-time{ font-size:13px; color:var(--ink-3); font-variant-numeric:tabular-nums; }
+.need-count{ font-size:13px; color:var(--ink-2); }
+.need-count b{ font-size:20px; color:var(--ink); font-weight:500; font-variant-numeric:tabular-nums; }
+.need-income{ font-size:13px; color:var(--ok); }
+table.pay-table{
+  border-collapse:collapse; width:100%;
+  font-family:'Noto Sans TC', sans-serif; font-size:13px;
+  font-variant-numeric:tabular-nums; color:var(--board-ink-2);
+}
+table.pay-table th,table.pay-table td{ padding:8px; border:none; text-align:center; }
+table.pay-table tr + tr td{ border-top:1px solid var(--board-rule); }
+table.pay-table th{ color:var(--board-ink-3); font-weight:400; font-size:12px; }
+table.pay-table tr.pay-total td{ color:var(--chili-on-board); font-weight:500; background:var(--board-2); }
 
-  /* 套用／復原（STEP6） */
-  .as-draft-actions{ display:flex; align-items:center; gap:12px; margin-top:12px; }
+/* 判子トースト */
+.stamp-toast{
+  position:fixed; left:50%; top:40%; transform:translate(-50%,-50%) rotate(-6deg);
+  z-index:60; opacity:0; pointer-events:none;
+  border:2px solid var(--chili); color:var(--chili);
+  font-family:'Noto Serif TC', serif; font-weight:600; font-size:24px;
+  padding:12px 24px; border-radius:var(--r-ctl); background:var(--paper);
+  transition:opacity 180ms var(--ease);
+}
+.stamp-toast.show{ opacity:1; }
 
-  /* 個別DMになったので、試送対象を選ぶチェックボックスを行に置く */
-  .remind-preview label.remind-row{ cursor:pointer; }
-  .remind-preview label.remind-row.off{ opacity:.65; cursor:default; }
-  .remind-preview .rr-pick{
-    width:16px; height:16px; flex:0 0 16px; accent-color:var(--chili); cursor:pointer;
-  }
-  .remind-preview .rr-pick:disabled{ cursor:default; }
+/* 致命エラー（スマホでは console が見えないので画面に出す） */
+.fatal-error{
+  position:fixed; left:0; right:0; bottom:0; z-index:9999; display:none;
+  background:var(--chili-dark); color:#ffe4dd;
+  font-family:'Noto Sans TC', sans-serif; font-size:13px; line-height:20px;
+  padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+  word-break:break-word; white-space:pre-wrap;
+}
 
-  /* ---------- 薪資模擬 ---------- */
+/* ---------- 画面が狭いとき ---------- */
+@media (max-width:720px){
+  .admin-body .noren{ padding:20px; }
+  .admin-body .noren h1{ font-size:24px; line-height:32px; }
+  .admin-body .section{ padding:0 20px; margin-top:32px; }
+  .admin-body .sync-banner{ padding:8px 20px; }
+  .admin-body .gate{ padding:40px 20px; }
+  .admin-body .btn-primary,
+  .admin-body .btn-line{ width:100%; }
+  .week-nav{ flex-wrap:wrap; }
+  .week-quick{ margin-left:0; }
+  .roster-row{ flex-wrap:wrap; }
+  .roster-row .r-email{ flex:1 0 100%; text-align:left; }
+  .admin-bar{ flex-wrap:wrap; }
+}
 
-  /* 員工頁のタブ（排班 / 薪資模擬）。管理頁のタブと同じ4ルール（precedent）。 */
-  .tab-bar{
-    display:flex; gap:2px; padding:0 20px; margin:-6px 0 18px;
-    border-bottom:2px solid var(--line-paper);
-  }
-  .tab-btn{
-    flex:1; padding:12px 8px; border:none; cursor:pointer;
-    background:transparent; color:var(--ink-soft);
-    font-family:'Noto Sans TC',sans-serif; font-size:15px; font-weight:700;
-    border-bottom:3px solid transparent; margin-bottom:-2px;
-  }
-  .tab-btn.is-on{ color:var(--chili-dark); border-bottom-color:var(--chili); }
-  .tab-panel[hidden]{ display:none; }
-
-  /* 06 ヒーロー：円形プログレス＋金額。背景は table.matrix と同じ罫線色（新しい色変数は増やさない）。 */
-  .hero-tile{
-    background:#2c3a32; border-radius:14px; padding:16px 16px 14px;
-    display:flex; align-items:center; gap:16px;
-  }
-  .hero-ring-wrap{ position:relative; width:84px; height:84px; flex:0 0 84px; }
-  .hero-ring{ width:84px; height:84px; transform:rotate(-90deg); }
-  .hero-ring-bg{
-    fill:none; stroke:rgba(255,255,255,0.12); stroke-width:10;
-  }
-  .hero-ring-fg{
-    fill:none; stroke:var(--yuzu); stroke-width:10; stroke-linecap:round;
-    transition:stroke-dashoffset .3s ease;
-  }
-  .hero-ring-pct{
-    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
-    font-family:'DotGothic16', monospace; font-size:16px; font-weight:700; color:var(--paper);
-  }
-  .hero-text{ display:flex; flex-direction:column; gap:3px; min-width:0; }
-  .hero-label{ font-size:11px; color:#9fb3a6; font-weight:700; }
-  .hero-amount{ display:flex; align-items:baseline; gap:3px; }
-  .hero-amount b{
-    font-family:'DotGothic16', monospace; font-size:28px; line-height:1.1; color:var(--yuzu);
-  }
-  .hero-unit{ font-size:12px; color:#9fb3a6; }
-  .hero-sub{ font-size:10.5px; color:#8ba193; line-height:1.5; }
-
-  /* 統計チップ（總工時／出勤天數／我的時薪／還需要工時）。横スクロール。 */
-  .chip-strip{
-    display:flex; gap:8px; margin-top:12px; overflow-x:auto; padding-bottom:2px;
-  }
-  .chip{
-    flex:0 0 auto; display:flex; flex-direction:column; gap:3px;
-    background:var(--paper-2); border:1.4px solid var(--line-paper); border-radius:9px;
-    padding:8px 12px; min-width:84px;
-  }
-  .chip-label{ font-size:10px; color:var(--ink-soft); font-weight:700; }
-  .chip-value{ font-family:'DotGothic16', monospace; font-size:13px; color:var(--chili-dark); }
-
-  /* 08 必要シフト回数：班別ごとに2枚タイル。 */
-  .need-grid{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .need-tile{
-    background:var(--paper-2); border:1.5px solid var(--line-paper); border-radius:11px;
-    padding:11px 12px; display:flex; flex-direction:column; gap:3px;
-  }
-  .need-name{ font-size:12.5px; font-weight:700; color:var(--ink); }
-  .need-time{ font-family:'DotGothic16', monospace; font-size:11px; color:var(--ink-soft); }
-  .need-count{ font-size:11px; color:var(--ink-soft); }
-  .need-count b{ font-family:'DotGothic16', monospace; font-size:18px; color:var(--chili-dark); }
-  .need-income{ font-size:10.5px; color:var(--negi); font-weight:700; }
-
-  /* 09 本月出勤明細。table.matrix（9.6px）は金額に小さすぎるため 12px の別定義。 */
-  table.pay-table{
-    border-collapse:collapse; width:100%;
-    font-family:'Noto Sans TC', sans-serif; font-size:12px; color:#d8d2c2;
-  }
-  table.pay-table th, table.pay-table td{
-    padding:7px 8px; border:1px solid #2c3a32; text-align:center;
-  }
-  table.pay-table th{ color:#9fb3a6; font-weight:700; }
-  table.pay-table tr.pay-total td{
-    color:var(--yuzu); font-weight:700; background:#1b2a22;
-  }
-
-  /* ⚙ 設定の数値入力。見た目は既存の .remind-field select に合わせる。
-     type="text"+inputmode="numeric"（type="number" ではない）：Chrome のホバー時スピナーや
-     e/+/- の入力を避けるため。検証は既存どおり JS 側の Number() と後端の範囲チェックに任せる。 */
-  .remind-field input{
-    appearance:none; -webkit-appearance:none; border:none; background:transparent;
-    width:100%; font-family:'Noto Sans TC', sans-serif; font-size:14px; font-weight:700;
-    color:var(--ink);
-  }
-  .remind-field input:focus{ outline:none; }
+@media (prefers-reduced-motion: reduce){
+  *{ transition:none !important; animation:none !important; }
+  .spinner{ border-top-color:var(--chili); }
+}

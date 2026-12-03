@@ -52,7 +52,7 @@
     if (t.startsWith('排休')) return { off: true, text: '休', raw: 'off' };
     const times = t.match(/\d{1,2}:\d{2}/g);
     if (times && times.length >= 2) {
-      return { off: false, text: `${times[0]} ${times[1]}`, start: times[0], end: times[1] };
+      return { off: false, text: `${times[0]}–${times[1]}`, start: times[0], end: times[1] };
     }
     return null;
   }
@@ -87,7 +87,7 @@
 
   /** 失敗時は行き止まりにせず、バナー自体を押して再試行できるようにする */
   function showRetryBanner(text, retryFn) {
-    showBanner('error', text + '　👉 點此重試');
+    showBanner('error', text + '（點一下重試）');
     syncBanner.style.cursor = 'pointer';
     syncBanner.onclick = function () {
       hideBanner();
@@ -112,7 +112,7 @@
   async function boot() {
     if (isDemoMode) {
       $('demoBadge').style.display = 'inline-block';
-      showBanner('warn', '⚠ 尚未設定後端／Google 登入，目前為示範模式');
+      showBanner('warn', '尚未設定後端／Google 登入，目前為示範模式');
       state.email = DEMO_ADMIN.email;
       await enterAdmin();
       return;
@@ -234,7 +234,7 @@
 
     const res = await Auth.get('getAdminRoster');
     if (!res.ok) {
-      showBanner('error', '⚠ 無法讀取員工名單：' + Auth.describeError(res.error));
+      showBanner('error', '無法讀取員工名單：' + Auth.describeError(res.error));
       return;
     }
     state.roster = res.roster || [];
@@ -259,7 +259,7 @@
     // 日付で描き直されるのに、送る内容は古い週のまま——という取り違えが起きる。
     const shown = state.days.map(ymd).join(',');
     if (state.autoShiftDraft && (state.autoShiftDraft.dates || []).join(',') !== shown) {
-      discardAutoShiftDraft('⚠ 週を移動したので草案は破棄しました。');
+      discardAutoShiftDraft('已切換週次，草案已捨棄。');
     }
 
     if (isDemoMode) {
@@ -284,7 +284,7 @@
     state.loading = false;
 
     if (!res.ok) {
-      showRetryBanner('⚠ 無法讀取班表：' + Auth.describeError(res.error), loadWeek);
+      showRetryBanner('無法讀取班表：' + Auth.describeError(res.error), loadWeek);
       return;
     }
     if (res.roster && res.roster.length) state.roster = res.roster;
@@ -297,7 +297,7 @@
       return cell && cell.__error;
     });
     if (missing.length) {
-      showBanner('warn', `⚠ 有 ${missing.length} 天所屬的月份分頁尚未建立`);
+      showBanner('warn', `有 ${missing.length} 天所屬的月份分頁尚未建立`);
     } else {
       hideBanner();
     }
@@ -429,7 +429,7 @@
       `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-ideal" value="${data.idealCount}"></td>` +
       `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-senior" value="${data.seniorCount}"></td>` +
       `<td><input type="text" class="as-note" maxlength="40" value="${escapeHtml(data.note)}"></td>` +
-      `<td><button type="button" class="as-del">✕</button></td>`;
+      `<td><button type="button" class="as-del" aria-label="刪除這一列"><span class="i i-x" aria-hidden="true"></span></button></td>`;
     tr.querySelector('.as-del').onclick = function () { tr.remove(); };
     return tr;
   }
@@ -455,7 +455,7 @@
       `<td><input type="text" inputmode="decimal" class="as-dmax" value="${data.dayMaxHours}"></td>` +
       `<td><input type="text" inputmode="numeric" pattern="[0-9]*" class="as-cont" value="${data.continuityMax}"></td>` +
       `<td><input type="checkbox" class="as-enabled"${data.enabled ? ' checked' : ''}></td>` +
-      `<td><button type="button" class="as-del">✕</button></td>`;
+      `<td><button type="button" class="as-del" aria-label="刪除這一列"><span class="i i-x" aria-hidden="true"></span></button></td>`;
     tr.querySelector('.as-del').onclick = function () { tr.remove(); };
     return tr;
   }
@@ -478,7 +478,7 @@
         <option value="避免"${data.type === '避免' ? ' selected' : ''}>避免</option>
       </select></td>` +
       `<td><input type="text" inputmode="decimal" class="as-pw" value="${data.weight}"></td>` +
-      `<td><button type="button" class="as-del">✕</button></td>`;
+      `<td><button type="button" class="as-del" aria-label="刪除這一列"><span class="i i-x" aria-hidden="true"></span></button></td>`;
     tr.querySelector('.as-del').onclick = function () { tr.remove(); };
     return tr;
   }
@@ -561,7 +561,7 @@
       renderAutoShiftPairs(state.autoShift.pairs);
       // 「儲存」は押せるままにする：試算表には書けないが、この画面の設定を
       // 草案生成に反映する（設定を試せないと示範の意味が薄い）。
-      setAutoShiftConfigMsg('warn', '示範模式は試算表に保存しません（設定はこの画面の中だけで効きます）。');
+      setAutoShiftConfigMsg('warn', '示範模式不會寫回試算表，設定只在這個畫面有效。');
       renderAutoShiftUndoVisibility(); // 示範模式は lastBatch を持たないので、ここで必ず隠れる
       return;
     }
@@ -570,7 +570,7 @@
     const res = await Auth.get('getAutoShiftConfig');
     if (!res.ok) {
       $('autoShiftStatus').textContent = res.error === 'unknown action' ? '後端尚未更新' : '讀取失敗';
-      setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error) +
+      setAutoShiftConfigMsg('error', Auth.describeError(res.error) +
         (res.error === 'unknown action'
           ? '（請把 apps-script/AutoShift.gs 一併貼進 Apps Script 並部署新版本）'
           : ''));
@@ -592,7 +592,7 @@
       state.autoShift.staff = readAutoShiftStaffFromDom();
       state.autoShift.pairs = readAutoShiftPairsFromDom();
       discardAutoShiftDraft('');
-      setAutoShiftConfigMsg('warn', '示範模式では試算表に保存できません（この画面の設定だけ反映しました）。');
+      setAutoShiftConfigMsg('warn', '示範模式不會寫回試算表，只套用在這個畫面。');
       return;
     }
 
@@ -609,7 +609,7 @@
     btn.disabled = false;
 
     if (!res.ok) {
-      setAutoShiftConfigMsg('error', '⚠ ' + Auth.describeError(res.error));
+      setAutoShiftConfigMsg('error', Auth.describeError(res.error));
       return;
     }
     state.autoShift = res;
@@ -785,7 +785,7 @@
     next[field] = value;
     const bad = badDraftTime(next, wish);
     if (bad) {
-      setAutoShiftDraftMsg('warn', '⚠ ' + name + '：' + bad);
+      setAutoShiftDraftMsg('warn', name + '：' + bad);
       renderAutoShiftDraft(); // 入力欄を元の値に戻す
       return;
     }
@@ -797,11 +797,11 @@
 
   /** 手直しした時刻が受け入れられない理由（受け入れられるなら null） */
   function badDraftTime(next, wish) {
-    if (!AutoShift.isHHMM(next.start) || !AutoShift.isHHMM(next.end)) return '時刻の形が正しくありません';
-    if (next.end <= next.start) return '終了が開始より後になっていません';
-    if (!wish || wish.off || !wish.start || !wish.end) return '希望が出ていないので時刻は入れられません';
+    if (!AutoShift.isHHMM(next.start) || !AutoShift.isHHMM(next.end)) return '時間格式不對';
+    if (next.end <= next.start) return '結束時間要晚於開始時間';
+    if (!wish || wish.off || !wish.start || !wish.end) return '這天沒有提交希望，不能填時間';
     if (next.start < wish.start || next.end > wish.end) {
-      return '本人の希望（' + wish.start + '-' + wish.end + '）の外には出せません';
+      return '不能超出本人希望的時段（' + wish.start + '–' + wish.end + '）';
     }
     return null;
   }
@@ -818,7 +818,7 @@
       // 入れる」ことになるので断る。
       const wish = draftWishFor(date, name);
       if (!wish || wish.off || !wish.start || !wish.end) {
-        setAutoShiftDraftMsg('warn', '⚠ ' + name + ' はこの日「排休」なので、勤務には戻せません。');
+        setAutoShiftDraftMsg('warn', name + ' 這天是「排休」，不能改回上班。');
         return;
       }
       setAutoShiftDraftMsg('', '');
@@ -907,7 +907,8 @@
           td.className = 'as-draft-cell';
           const offBtn = document.createElement('button');
           offBtn.type = 'button';
-          offBtn.className = 'as-draft-off';
+          // この日は「排休」で確定している＝ボタンは操作ではなく状態を出す
+          offBtn.className = 'as-draft-off is-on';
           offBtn.textContent = '休';
           offBtn.onclick = function () { toggleDraftOff(date, person.name); };
           td.appendChild(offBtn);
@@ -992,7 +993,7 @@
     });
 
     if (!shortages.length && !warnings.length) {
-      box.innerHTML = '<p class="as-shortage-ok">✓ 目前沒有人力不足的時段</p>';
+      box.innerHTML = '<p class="as-shortage-ok">目前沒有人力不足的時段</p>';
       return;
     }
 
@@ -1003,14 +1004,14 @@
 
     const rows = shortages.map(function (s) {
       let text;
-      if (s.openerMissing) text = `⚠ ${dayLabel(s.date)} 沒有人可以開早班`;
-      else if (s.seniorShort) text = `⚠ ${dayLabel(s.date)} ${s.from}-${s.to} 資深人力少 ${s.need - s.have} 人`;
-      else text = `⚠ ${dayLabel(s.date)} ${s.from}-${s.to} ${s.need - s.have}人不足`;
+      if (s.openerMissing) text = `${dayLabel(s.date)} 沒有人可以開早班`;
+      else if (s.seniorShort) text = `${dayLabel(s.date)} ${s.from}-${s.to} 資深人力少 ${s.need - s.have} 人`;
+      else text = `${dayLabel(s.date)} ${s.from}-${s.to} ${s.need - s.have}人不足`;
       return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
     }).concat(warnings.map(function (w) {
       const text = w.kind === 'weeklyMax'
-        ? `⚠ ${dayLabel(w.date)} ${w.name} 超過每週上限 ${w.limit}h（目前 ${w.actual}h）`
-        : `⚠ ${dayLabel(w.date)} ${w.name} 超過連續上班上限 ${w.limit} 天（目前 ${w.actual} 天）`;
+        ? `${dayLabel(w.date)} ${w.name} 超過每週上限 ${w.limit}h（目前 ${w.actual}h）`
+        : `${dayLabel(w.date)} ${w.name} 超過連續上班上限 ${w.limit} 天（目前 ${w.actual} 天）`;
       return `<p class="as-shortage-row">${escapeHtml(text)}</p>`;
     }));
 
@@ -1019,7 +1020,7 @@
 
   $('autoShiftGenerateBtn').onclick = function () {
     if (!state.autoShift.needs || !state.autoShift.needs.length) {
-      setAutoShiftDraftMsg('warn', '⚠ 尚未設定「曜日 × 時段的必要人數」，請先在下方「設定」填好並儲存。');
+      setAutoShiftDraftMsg('warn', '尚未設定「星期 × 時段的必要人數」，請先在下方「排班設定」填好並儲存。');
       return;
     }
 
@@ -1048,9 +1049,9 @@
     });
     if (applied.length) {
       setAutoShiftDraftMsg('warn',
-        '⚠ この週は既に套用済みです（' + applied.length + '日ぶん）。セルの文字は確定内容に' +
-        '置き換わっているので、この草案はそれを希望として扱っています。元の希望は' +
-        '試算表の「自動排班紀錄」にあります。やり直すなら先に「復原」してください。');
+        '這一週已經套用過了（' + applied.length + ' 天）。表格裡的文字已經換成確定的班表，' +
+        '所以這份草案是拿確定內容當希望來排的。原本的希望在試算表的「自動排班紀錄」裡，' +
+        '要重排請先按「復原上次套用」。');
     } else {
       setAutoShiftDraftMsg('', '');
     }
@@ -1075,11 +1076,11 @@
     // ずれていたら別の週のセルに書き込んでしまう。
     const shown = state.days.map(ymd).join(',');
     if ((state.autoShiftDraft.dates || []).join(',') !== shown) {
-      setAutoShiftDraftMsg('warn', '⚠ 草案は別の週のものです。もう一度「草案を作る」から始めてください。');
+      setAutoShiftDraftMsg('warn', '這份草案是別週的，請重新按一次「產生排班草案」。');
       return;
     }
 
-    if (!confirm('套用後，確定的班表會立即出現在員工的「今週のシフト」頁面，確定要套用嗎？')) return;
+    if (!confirm('套用後，確定的班表會立刻出現在員工的「本週班表」頁面，確定要套用嗎？')) return;
 
     const btn = $('autoShiftApplyBtn');
     btn.disabled = true;
@@ -1090,7 +1091,7 @@
 
     if (!res.ok) {
       // 失敗時は state.autoShiftDraft に触らない：店長が指摘されたセルを直して再試行できる。
-      setAutoShiftDraftMsg('error', '⚠ ' + Auth.describeError(res.error));
+      setAutoShiftDraftMsg('error', Auth.describeError(res.error));
       return;
     }
 
@@ -1107,7 +1108,7 @@
   /** 直前の套用バッチを復原する（STEP6）。 */
   $('autoShiftUndoBtn').onclick = async function () {
     if (isDemoMode || !state.autoShift || !state.autoShift.lastBatch) return;
-    if (!confirm('直前の套用を取消して元の内容に戻します。よろしいですか？')) return;
+    if (!confirm('要復原上次套用，把班表改回原本的內容嗎？')) return;
 
     const btn = $('autoShiftUndoBtn');
     btn.disabled = true;
@@ -1117,7 +1118,7 @@
     btn.disabled = false;
 
     if (!res.ok) {
-      setAutoShiftDraftMsg('error', '⚠ ' + Auth.describeError(res.error));
+      setAutoShiftDraftMsg('error', Auth.describeError(res.error));
       return;
     }
 
@@ -1231,7 +1232,7 @@
       : '下週';
 
     if (!preview.targets || !preview.targets.length) {
-      box.innerHTML = `<div class="remind-empty">✓ ${range} 全員都填完了，這週不會發出提醒。</div>`;
+      box.innerHTML = `<div class="remind-empty">${range} 全員都填完了，這週不會發出提醒。</div>`;
       return;
     }
 
@@ -1284,7 +1285,7 @@
     // WEBAPP_URL の形が違うと空で返る。LINE Login が 400 になる原因なので明示する
     html += line.callbackUrl
       ? `<div class="setup-hint">LINE Login 的 callback URL：<code class="wrap">${line.callbackUrl}</code></div>`
-      : `<div class="setup-hint">⚠ Script Properties 的 <code>WEBAPP_URL</code> 是空的或格式不對，
+      : `<div class="setup-hint">Script Properties 的 <code>WEBAPP_URL</code> 是空的或格式不對，
           LINE Login 會失敗。要填 <code>script.google.com/macros/s/…/exec</code>
           （不是在瀏覽器打開後網址列上的 googleusercontent 網址）。</div>`;
     if (!done) {
@@ -1316,7 +1317,7 @@
     remindBusy(false);
 
     if (!res.ok) {
-      setRemindMsg('error', '⚠ ' + Auth.describeError(res.error));
+      setRemindMsg('error', Auth.describeError(res.error));
       return;
     }
     const cfg = res.config || {};
@@ -1344,7 +1345,7 @@
     remindBusy(false);
 
     if (!res.ok) {
-      setRemindMsg('error', '⚠ 傳送失敗：' + Auth.describeError(res.error) +
+      setRemindMsg('error', '傳送失敗：' + Auth.describeError(res.error) +
         (res.detail ? `（${res.detail}）` : ''));
       return;
     }
@@ -1397,7 +1398,7 @@
     if (!res.ok) {
       btn.disabled = false;
       btn.textContent = '連結我的 LINE';
-      setNotifyMsg('error', '⚠ ' + Auth.describeError(res.error));
+      setNotifyMsg('error', Auth.describeError(res.error));
       return;
     }
     location.href = res.url;
@@ -1412,7 +1413,7 @@
     $('notifyTestBtn').disabled = false;
 
     if (!res.ok) {
-      setNotifyMsg('error', '⚠ ' + Auth.describeError(res.error) +
+      setNotifyMsg('error', Auth.describeError(res.error) +
         (res.detail ? `（${res.detail}）` : ''));
       return;
     }
@@ -1429,7 +1430,7 @@
     const res = await Auth.post({ action: 'unlinkAdminNotify' });
     $('notifyUnlinkBtn').disabled = false;
 
-    if (!res.ok) { setNotifyMsg('error', '⚠ ' + Auth.describeError(res.error)); return; }
+    if (!res.ok) { setNotifyMsg('error', Auth.describeError(res.error)); return; }
     renderNotify({ linked: false });
     setNotifyMsg('ok', '已解除。');
   };

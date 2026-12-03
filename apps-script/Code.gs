@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-11-29 close-2200-fri-sat';
+const CODE_VERSION = '2026-12-03 header-holiday-colors';
 
 /* ============================================================
  * Script Properties
@@ -425,20 +425,56 @@ const WEEKEND_HEADER_FONT = '#000000';
 // 赤くする（祝日判定だけ諦める。致命的には壊れない）。
 const TW_HOLIDAY_CALENDAR_ID = 'en.taiwan.official#holiday@group.v.calendar.google.com';
 
-/** [start, end) の範囲にある台湾の祝日を 'yyyy-M-d'（isoDate_ と同じ形式）の集合で返す */
-function taiwanHolidaySet_(start, end) {
+/**
+ * [start, end) の祝日を読む。戻り値は { set, error }。
+ *
+ * **失敗が「成功」に見えないように、理由を呼び出し側へ返す**のがここの要点。
+ * CalendarApp は貼り直したあとオーナーが再承認するまで例外を投げるので、
+ * 握り潰すと「土日だけ赤い班表」が正常な結果と区別できなくなる。
+ * 色を塗る側（refreshHeaderWeekendHolidayColors_）は error でも続行するが、
+ * whichSpreadsheet() はこの error を表示して「読めていない」と言う。
+ */
+function taiwanHolidayRead_(start, end) {
   const set = {};
   try {
     const cal = CalendarApp.getCalendarById(TW_HOLIDAY_CALENDAR_ID);
-    if (!cal) return set;
+    if (!cal) {
+      return { set: set, error: '找不到國定假日日曆（日曆 ID 不對，或這個帳號看不到它）' };
+    }
     cal.getEvents(start, end).forEach(function (ev) {
       const d = ev.isAllDayEvent() ? ev.getAllDayStartDate() : ev.getStartTime();
       set[isoDate_(d)] = true;
     });
+    return { set: set, error: '' };
   } catch (e) {
-    Logger.log('台湾の祝日カレンダーを読めなかった（見出しは土日のみ赤くなる）：' + e);
+    // だいたいは「貼り直したあと CalendarApp の権限を再承認していない」
+    return { set: set, error: String(e) };
   }
-  return set;
+}
+
+/** [start, end) の範囲にある台湾の祝日を 'yyyy-M-d'（isoDate_ と同じ形式）の集合で返す */
+function taiwanHolidaySet_(start, end) {
+  const r = taiwanHolidayRead_(start, end);
+  if (r.error) {
+    Logger.log('台湾の祝日カレンダーを読めなかった（見出しは土日のみ赤くなる）：' + r.error);
+  }
+  return r.set;
+}
+
+/**
+ * 祝日カレンダーが読めているかを「今月」で試す（whichSpreadsheet() 用）。
+ * 戻り値は { ok, count, error }。
+ */
+function holidayCalendarStatus_() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth();            // 0 始まり
+  const r = taiwanHolidayRead_(new Date(y, m, 1), new Date(y, m + 1, 1));
+  return {
+    ok: !r.error,
+    count: Object.keys(r.set).length,
+    error: r.error,
+  };
 }
 
 /** 見出し（1・2 行目）の土日・祝日の列を WEEKEND_HEADER_BG に、他を HEADER_BG に塗り直す */
@@ -476,7 +512,7 @@ function clearOldWeekendBg_(sheet, year, month) {
   const daysInMonth = new Date(year, month, 0).getDate();
   const firstDataCol = EMAIL_COL + 1;
   const roster = getRoster_(sheet);
-  if (!roster.length) return;
+  if (!roster.length) return 0;  // 0 を返す（undefined だと manualClearOldWeekendBg のログが「undefined 個」になる）
   const lastRow = STAFF_START_ROW + roster.length - 1;
   const numRows = lastRow - STAFF_START_ROW + 1;
 
@@ -587,6 +623,14 @@ function whichSpreadsheet() {
     ? '已設定（每週一）'
     : '（未設定！請執行 installMonthSheetTrigger）'));
 
+  // 貼り直したあと CalendarApp を再承認したかの確認はここでやる。
+  // （この行のために whichSpreadsheet 自体が CalendarApp を触るので、
+  //   編輯器から実行すれば未承認なら承認ダイアログが出る）
+  const hol = holidayCalendarStatus_();
+  lines.push('國定假日　：' + (hol.ok
+    ? '讀得到（本月 ' + hol.count + ' 天）'
+    : '（讀不到！標題只會把週末塗紅）' + hol.error));
+
   const rs = monthSheets.length ? rosterSheet_() : null;
   if (rs) {
     const roster = getRoster_(rs);
@@ -663,7 +707,8 @@ function ensureUpcomingMonthSheets() {
       // データ行の旧・週末色の掃除（clearOldWeekendBg_）はここでは呼ばない：
       // 店長がデータ行に手動で塗る確定チェックの色（黄色・緑など）と同じ
       // 行範囲なので、觸發器で毎週自動実行するのは危険。一度だけ手動で
-      // 実行する（Apps Script エディタから clearOldWeekendBg_ を直接呼ぶ）。
+      // 実行する（Apps Script エディタの関数選択で manualClearOldWeekendBg
+      // を選ぶ。clearOldWeekendBg_ 自体は引数が要るので直接は選べない）。
       const sheet = monthSheet_(year, month);
       if (sheet) refreshHeaderWeekendHolidayColors_(sheet, year, month);
     }

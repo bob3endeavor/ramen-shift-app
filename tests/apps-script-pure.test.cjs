@@ -44,6 +44,10 @@ function loadGas() {
       DigestAlgorithm: { SHA_256: 's' },
       MacAlgorithm: { HMAC_SHA_256: 'h' },
     };
+    // 祝日カレンダーはテストごとに差し替える（__cal.impl に関数を入れる。
+    // null のままなら「カレンダーが見つからない」扱い）
+    const __cal = { impl: null };
+    const CalendarApp = { getCalendarById: function (id) { return __cal.impl ? __cal.impl(id) : null; } };
     const MailApp = { sendEmail() {} };
     const GmailApp = {};
     const Drive = {};
@@ -54,6 +58,10 @@ function loadGas() {
     'validateAutoShiftOpeners_', 'autoShiftFreeText_', 'autoShiftFoldLogRow_',
     'parseShiftCell_', 'cellColorStatus_', 'round1_', 'isHHMM_', 'toMin_',
     'validateAutoShiftApplyEntry_', 'autoShiftWishFor_', 'AUTO_SHIFT_NEEDS_DEFAULT_ROWS',
+    // 見出しの土日・祝日の色（データ行には付けない）まわり
+    'taiwanHolidayRead_', 'holidayCalendarStatus_', 'refreshHeaderWeekendHolidayColors_',
+    'clearOldWeekendBg_', 'HEADER_BG', 'WEEKEND_HEADER_BG', 'WEEKEND_HEADER_FONT',
+    'OLD_SUNDAY_BG_', 'OLD_SATURDAY_BG_', '__cal',
   ];
   
   const factory = new Function(`
@@ -185,4 +193,121 @@ test('初期の必要人數（金・土は閉店22:00、土日は人数が多い
     const starts = byDay(w).map((r) => r[1]);
     eqDeep(`星期${w} は開始時刻の昇順`, starts, starts.slice().sort());
   });
+});
+
+/* ============================================================
+ * 見出し（1・2 行目）の土日・祝日の色
+ * データ行には色を付けないのが店長の指定。祝日はカレンダー任せなので、
+ * **カレンダーが読めなかったとき**の振る舞い（土日だけ赤い＝失敗が
+ * 成功に見える）をここで固定しておく。
+ * ========================================================== */
+
+/** 見出しに塗られた色だけを覚える分頁のふり */
+function fakeHeaderSheet(name) {
+  const painted = {};                       // 欄番号 -> { bg, font }
+  return {
+    painted: painted,
+    getName: () => name,
+    getRange(row, col) {
+      const cell = painted[col] || (painted[col] = {});
+      const api = {
+        setBackground(bg) { cell.bg = bg; return api; },
+        setFontColor(fc) { cell.font = fc; return api; },
+      };
+      return api;
+    },
+  };
+}
+
+/** 2026-12-25 だけを祝日として返すカレンダーのふり */
+function fakeHolidayCal(isoDays) {
+  return {
+    getEvents: () => isoDays.map((iso) => {
+      const p = iso.split('-').map(Number);
+      const d = new Date(p[0], p[1] - 1, p[2]);
+      return { isAllDayEvent: () => true, getAllDayStartDate: () => d };
+    }),
+  };
+}
+
+const FIRST_DAY_COL = 4;                    // D 欄 = 1 日
+const colOf = (day) => FIRST_DAY_COL + day - 1;
+
+test('見出しは土日と祝日だけ赤くなる（2026年12月）', () => {
+  g.__cal.impl = () => fakeHolidayCal(['2026-12-25']);
+  const sheet = fakeHeaderSheet('12月排班班表（test-holiday-ok）');
+  g.refreshHeaderWeekendHolidayColors_(sheet, 2026, 12);
+  g.__cal.impl = null;
+
+  // 2026/12/1 は火曜。土日は 5,6,12,13,19,20,26,27
+  eqDeep('12/5（土）は赤', sheet.painted[colOf(5)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/6（日）は赤', sheet.painted[colOf(6)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('赤い見出しの字は黒', sheet.painted[colOf(6)].font, g.WEEKEND_HEADER_FONT);
+  eqDeep('12/25（祝日・金）も赤', sheet.painted[colOf(25)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/24（平日）は通常色', sheet.painted[colOf(24)].bg, g.HEADER_BG);
+  eqDeep('12/1（火）は通常色', sheet.painted[colOf(1)].bg, g.HEADER_BG);
+  eqDeep('通常色の見出しは字色を既定に戻す', sheet.painted[colOf(1)].font, null);
+  eqDeep('月末までで止まる（31日まで）', Object.keys(sheet.painted).length, 31);
+});
+
+test('カレンダーが読めないと土日だけ赤くなる（＝失敗が成功に見える経路）', () => {
+  g.__cal.impl = () => { throw new Error('ScriptError: Authorization is required'); };
+  const sheet = fakeHeaderSheet('12月排班班表（test-holiday-denied）');
+  g.refreshHeaderWeekendHolidayColors_(sheet, 2026, 12);
+
+  eqDeep('土日は赤いまま', sheet.painted[colOf(5)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('祝日は塗られない', sheet.painted[colOf(25)].bg, g.HEADER_BG);
+
+  // だから「読めたか」を別に言えないといけない
+  const st = g.holidayCalendarStatus_();
+  eqDeep('status が失敗を伝える', st.ok, false);
+  eqDeep('status に理由が入る', /Authorization/.test(st.error), true);
+  g.__cal.impl = null;
+});
+
+test('祝日カレンダーの status（読めない／読める）', () => {
+  g.__cal.impl = null;                      // getCalendarById が null を返す
+  const missing = g.holidayCalendarStatus_();
+  eqDeep('カレンダーが無いのも失敗', missing.ok, false);
+  eqDeep('理由が空ではない', missing.error.length > 0, true);
+
+  g.__cal.impl = () => fakeHolidayCal([]);
+  const ok = g.holidayCalendarStatus_();
+  g.__cal.impl = null;
+  eqDeep('読めれば ok', ok.ok, true);
+  eqDeep('読めればエラーなし', ok.error, '');
+});
+
+test('旧版が週末に塗った色だけを消す（手で塗った色は触らない・空の名簿は 0）', () => {
+  const daysInMonth = 31;
+  const roster = [['經理', '王小明', ''], ['內場', '張小龍', '']];
+  const bgs = roster.map(() => new Array(daysInMonth).fill('#ffffff'));
+  bgs[0][4] = g.OLD_SUNDAY_BG_;             // 旧版の日曜色
+  bgs[1][5] = g.OLD_SATURDAY_BG_.toUpperCase();  // 大文字でも消す
+  bgs[0][6] = '#ffe599';                    // 店長が手で塗った確定の黄色
+
+  let written = null;
+  const sheet = {
+    getName: () => '12月排班班表（test-clear-old）',
+    getLastRow: () => 2 + roster.length,
+    getRange(row, col) {
+      if (col === 1) return { getValues: () => roster };
+      return {
+        getBackgrounds: () => bgs.map((r) => r.slice()),
+        setBackgrounds(next) { written = next; },
+      };
+    },
+  };
+
+  eqDeep('消した数を返す', g.clearOldWeekendBg_(sheet, 2026, 12), 2);
+  eqDeep('旧版の日曜色は白（null）に戻る', written[0][4], null);
+  eqDeep('旧版の土曜色も戻る', written[1][5], null);
+  eqDeep('手で塗った黄色は残る', written[0][6], '#ffe599');
+
+  const empty = {
+    getName: () => '12月排班班表（test-clear-empty）',
+    getLastRow: () => 2,                    // 名簿が 1 人もいない
+    getRange() { throw new Error('名簿が空なら色は読まないはず'); },
+  };
+  eqDeep('名簿が空なら undefined ではなく 0', g.clearOldWeekendBg_(empty, 2026, 12), 0);
 });

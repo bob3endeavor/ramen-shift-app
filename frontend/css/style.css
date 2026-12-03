@@ -154,6 +154,8 @@ body.admin-body{ align-items:flex-start; }
   margin:0; color:var(--ink); font-weight:600;
 }
 .section-title .sub{ font-size:13px; color:var(--ink-3); margin-left:auto; }
+/* 番号のかわりにアイコンを置く節（薪資模擬の設定）だけ使う */
+.section-title > .i{ color:var(--ink-3); align-self:center; }
 
 /* ---------- アイコン（lucide 16 / stroke 1.5、文字色を継ぐ） ---------- */
 .i{
@@ -171,6 +173,8 @@ body.admin-body{ align-items:flex-start; }
 .i-alert{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E"); }
 .i-info{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 16v-5'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E"); }
 .i-check{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E"); }
+.i-users{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'/%3E%3Ccircle cx='9' cy='7' r='4'/%3E%3Cpath d='M22 21v-2a4 4 0 0 0-3-3.87'/%3E%3Cpath d='M16 3.13a4 4 0 0 1 0 7.75'/%3E%3C/svg%3E"); }
+.i-repeat{ --i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 0 1 15-6.7L21 8'/%3E%3Cpath d='M21 3v5h-5'/%3E%3Cpath d='M21 12a9 9 0 0 1-15 6.7L3 16'/%3E%3Cpath d='M3 21v-5h5'/%3E%3C/svg%3E"); }
 
 /* ---------- ボタン・リンク ---------- */
 .btn-primary,.btn-submit,.btn-ok{
@@ -213,6 +217,7 @@ body.admin-body{ align-items:flex-start; }
   transition:color 140ms var(--ease);
 }
 .btn-link:hover{ color:var(--chili-dark); }
+.btn-link .i{ margin-right:4px; }
 .switch-link,.admin-link-row a{
   display:inline-flex; align-items:center; gap:4px;
   font-size:13px; color:var(--chili-dark); text-decoration:underline;
@@ -280,6 +285,8 @@ table.matrix td.name-col,table.matrix th.name-col{
 table.matrix th.name-col{ color:var(--board-ink-2); font-weight:400; font-size:12px; }
 table.matrix tr.me td{ background:rgba(199,64,44,.12); }
 table.matrix tr.me td.name-col{ background:var(--board-2); color:var(--chili-on-board); }
+/* 行の色だけだと色覚で伝わらないので、文字でも「你」と出す */
+table.matrix .me-mark{ font-size:11px; color:var(--board-ink-3); margin-left:3px; }
 table.matrix td.off,table.matrix td.off-confirmed{ color:var(--board-ink-3); }
 table.matrix td.confirmed{ color:var(--board-ink); }
 table.matrix td.new{ color:var(--chili-on-board); }
@@ -750,6 +757,7 @@ button.as-add:hover{ color:var(--chili-dark); }
 /* 重なりのまとめ */
 .overlap-summary{ margin-top:12px; }
 .overlap-summary .ov-title{ font-size:13px; color:var(--ink-2); margin:0 0 8px; }
+.overlap-summary .ov-title .i{ color:var(--ink-3); margin-right:6px; }
 .ov-row{ margin-bottom:4px; }
 .ov-row .ov-date{ color:var(--chili-dark); font-weight:500; flex:0 0 auto; font-variant-numeric:tabular-nums; }
 .ov-row .ov-time{ color:var(--ink-2); flex:0 0 auto; font-variant-numeric:tabular-nums; }

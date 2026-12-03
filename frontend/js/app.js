@@ -102,7 +102,7 @@
     const times = t.match(/\d{1,2}:\d{2}/g);
     if (times && times.length >= 2) {
       const s = times[0], e = times[1];
-      return { off: false, text: `${s} ${e}`, raw: `${s}-${e}` };
+      return { off: false, text: `${s}–${e}`, raw: `${s}-${e}` };
     }
     return null;
   }
@@ -200,7 +200,7 @@
 
   /** 失敗時は行き止まりにせず、バナー自体を押して再試行できるようにする */
   function showRetryBanner(text, retryFn) {
-    showBanner('error', text + '　👉 點此重試');
+    showBanner('error', text + '（點一下重試）');
     syncBanner.style.cursor = 'pointer';
     syncBanner.onclick = function () { hideBanner(); retryFn(); };
   }
@@ -213,7 +213,7 @@
     if (isDemoMode) {
       const badge = $('demoBadge');
       if (badge) badge.style.display = 'inline-block';
-      showBanner('warn', '⚠ 尚未設定後端／Google 登入，目前為示範模式');
+      showBanner('warn', '尚未設定後端／Google 登入，目前為示範模式');
       state.me = { name: DEMO_ME.name, role: DEMO_ME.role, email: DEMO_ME.email };
       await enterApp();
       return;
@@ -240,11 +240,11 @@
    */
   async function bootLiff() {
     if (!window.liff) {
-      showBanner('error', '⚠ LIFF 元件載入失敗，請關掉這個畫面重新從 LINE 進入。');
+      showBanner('error', 'LIFF 元件載入失敗，請關掉這個畫面重新從 LINE 進入。');
       return;
     }
     if (typeof isLiffConfigured === 'undefined' || !isLiffConfigured) {
-      showBanner('error', '⚠ 尚未設定 LIFF ID，請聯絡店長。');
+      showBanner('error', '尚未設定 LIFF ID，請聯絡店長。');
       return;
     }
 
@@ -252,7 +252,7 @@
     try {
       await liff.init({ liffId: CONFIG.LIFF_ID });
     } catch (err) {
-      showRetryBanner('⚠ LIFF 初始化失敗：' + ((err && err.message) || err), bootLiff);
+      showRetryBanner('LIFF 初始化失敗：' + ((err && err.message) || err), bootLiff);
       return;
     }
 
@@ -265,7 +265,7 @@
 
     const idToken = liff.getIDToken();
     if (!idToken) {
-      showRetryBanner('⚠ 取不到 LINE 的登入憑證，請再試一次。', bootLiff);
+      showRetryBanner('取不到 LINE 的登入憑證，請再試一次。', bootLiff);
       return;
     }
     Auth.useLineToken(idToken);
@@ -352,7 +352,7 @@
     if (!who.ok) {
       // LIFF 版には戻る先のログイン画面が無いので、バナーで再試行させる
       if (AUTH_MODE === 'liff') {
-        showRetryBanner('⚠ ' + Auth.describeError(who.error), routeByProfile);
+        showRetryBanner(Auth.describeError(who.error), routeByProfile);
         return;
       }
       showOnly(authGate);
@@ -667,7 +667,9 @@
     const btn = $('copyLastWeekBtn');
     if (!btn) return;
     btn.disabled = busy;
-    btn.textContent = busy ? (label || '處理中…') : '↩ 套用上週的班表';
+    btn.innerHTML = busy
+      ? esc(label || '處理中…')
+      : '<span class="i i-repeat" aria-hidden="true"></span>套用上週的班表';
   }
 
   onClick('copyLastWeekBtn', async function () {
@@ -677,7 +679,7 @@
     const res = await fetchLastWeek();
     if (!res.ok) {
       setCopyBusy(false);
-      showBanner('error', '⚠ 無法讀取上週班表：' + Auth.describeError(res.error));
+      showBanner('error', '無法讀取上週班表：' + Auth.describeError(res.error));
       return;
     }
 
@@ -780,7 +782,7 @@
     }
 
     if (!state.confirmed) {
-      showMessage(state.confirmedError ? '⚠ 無法讀取本週班表：' + state.confirmedError : '讀取中…');
+      showMessage(state.confirmedError ? '無法讀取本週班表：' + state.confirmedError : '讀取中…');
       return;
     }
 
@@ -815,7 +817,7 @@
       const isMe = person.name === myName;
       const tr = document.createElement('tr');
       if (isMe) tr.className = 'me';
-      let cells = `<td class="name-col">${esc(person.name)}${isMe ? ' ←你' : ''}</td>`;
+      let cells = `<td class="name-col">${esc(person.name)}${isMe ? '<span class="me-mark">你</span>' : ''}</td>`;
       keys.forEach(function (k) {
         const e = entryOf(person.name, k);
         const today_ = k === todayKey ? ' today' : '';
@@ -835,7 +837,7 @@
 
     const res = await Auth.get('getWeek', { dates: state.days.map(ymd).join(',') });
     if (!res.ok) {
-      showRetryBanner('⚠ 無法讀取班表：' + Auth.describeError(res.error), async function () {
+      showRetryBanner('無法讀取班表：' + Auth.describeError(res.error), async function () {
         await loadWeek();
         renderAll();
       });
@@ -862,7 +864,7 @@
 
     const missing = Object.keys(state.weekErrors);
     if (missing.length) {
-      showBanner('warn', `⚠ ${missing.length} 天所屬的月份分頁尚未建立，請聯絡店長`);
+      showBanner('warn', `${missing.length} 天所屬的月份分頁尚未建立，請聯絡店長`);
     } else {
       hideBanner();
     }
@@ -1227,12 +1229,11 @@
     subEl.textContent = (parts.length === 2 && parts[1])
       ? `${parts[1]} 月 ・ 1〜${r.throughDay} 日` : '';
 
-    const medal = { 1: '🥇', 2: '🥈', 3: '🥉' };
     const maxHours = r.rows.reduce(function (m, row) { return Math.max(m, row.hours); }, 0) || 1;
     listEl.innerHTML = r.rows.map(function (row) {
       const pct = Math.max(2, Math.round((row.hours / maxHours) * 100));
       return `<div class="rank-row${row.isMe ? ' me' : ''}">`
-        + `<span class="rank-no">${medal[row.rank] || row.rank}</span>`
+        + `<span class="rank-no">${row.rank}</span>`
         + `<span class="rank-name">${esc(row.name)}`
         + (row.role ? ` <span class="role-chip role ${mapRoleCls(row.role)}">${esc(row.role)}</span>` : '')
         + `</span>`
@@ -1251,7 +1252,7 @@
   }
 
   /* ============================================================
-   * 薪資模擬（06〜09・⚙ 設定）
+   * 薪資模擬（06〜09・設定）
    * 個人の自己申告時薪・目標による見積りであり、正式な給與ではない。
    * 計算そのものは pay-sim.js（window.PaySim）に寄せてあり、ここは
    * DOM の読み書きだけを行う。
@@ -1362,14 +1363,14 @@
       ? `沿用 ${sim.goalFromMonth || '上個月'} 的目標`
       : '';
     $('paySimRemainAmount').textContent = remainAmt;
-    $('paySimRemainSub').textContent = (goal > 0 && pct >= 100) ? '已達成目標 🎉' : '';
+    $('paySimRemainSub').textContent = (goal > 0 && pct >= 100) ? '已達成目標' : '';
     const barEl = $('paySimGoalBar');
     if (barEl) barEl.style.width = (pct > 0 ? Math.max(2, pct) : 0) + '%';
     $('paySimGoalNote').textContent = (goal > 0)
       ? `已達成 ${pct}%　剩餘 ${Math.max(0, 100 - pct)}%`
       : '尚未設定每月收入目標';
 
-    // ---- ⚙ 設定欄の初期値（打字中・保存直後は上書きしない） ----
+    // ---- 設定欄の初期値（打字中・保存直後は上書きしない） ----
     const wageInput = $('paySimWageInput');
     const goalInput = $('paySimGoalInput');
     if (wageInput && document.activeElement !== wageInput && !wageInput.value) {
@@ -1391,7 +1392,7 @@
       } else if (remainAmt <= 0) {
         needGrid.innerHTML = '';
         needEmpty.style.display = 'block';
-        needEmpty.textContent = '目標已達成，不需要再加班了 🎉';
+        needEmpty.textContent = '目標已達成，不用再加班了';
       } else if (!types.length) {
         needGrid.innerHTML = '';
         needEmpty.style.display = 'block';
@@ -1647,7 +1648,7 @@
       fixEndAfterStart();
       const s = startSelect.value, e = endSelect.value;
       payload = { date: key, off: false, start: s, end: e };
-      entry = { off: false, text: `${s} ${e}`, raw: `${s}-${e}` };
+      entry = { off: false, text: `${s}–${e}`, raw: `${s}-${e}` };
     }
 
     setSheetBusy(true);
@@ -1697,7 +1698,7 @@
 
     const tr = document.createElement('tr');
     tr.className = 'me';
-    let cells = `<td class="name-col">${state.me.name} ←你</td>`;
+    let cells = `<td class="name-col">${esc(state.me.name)}<span class="me-mark">你</span></td>`;
     state.days.forEach(function (d) {
       const key = ymd(d);
       const r = state.requests[key];
@@ -1731,7 +1732,7 @@
         return state.overlaps[k] && state.requests[k];
       });
 
-    let html = `<p class="ov-title">👥 與你時段重疊的同事</p>`;
+    let html = `<p class="ov-title"><span class="i i-users" aria-hidden="true"></span>與你時段重疊的同事</p>`;
     if (!withOverlap.length) {
       html += `<p class="ov-empty">目前選擇的時段，暫無其他人重疊班別。</p>`;
     } else {

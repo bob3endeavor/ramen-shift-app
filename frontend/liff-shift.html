@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261113">
+<link rel="stylesheet" href="css/style.css?v=20261203c">
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
 /* LINE から開いた版だと app.js に伝える。Google 用のゲート画面を持たない
@@ -26,7 +26,7 @@ window.APP_AUTH_MODE = 'liff';
       el.className = 'fatal-error';
       (document.body || document.documentElement).appendChild(el);
     }
-    el.textContent = '⚠ 錯誤：' + msg;
+    el.textContent = '錯誤：' + msg;
     el.style.display = 'block';
   }
   window.addEventListener('error', function (e) {
@@ -44,7 +44,7 @@ window.APP_AUTH_MODE = 'liff';
 
 <div class="phone">
   <div class="noren">
-    <span class="demo-badge" id="demoBadge" style="display:none;">DEMO</span>
+    <span class="demo-badge" id="demoBadge" style="display:none;">示範模式</span>
     <p class="eyebrow">MOTONARI台北京站店 ・ 員工專用</p>
     <h1>排班意願申請</h1>
     <p>點選送出，直接反映到班表</p>
@@ -59,7 +59,7 @@ window.APP_AUTH_MODE = 'liff';
        Google 版と違って Email は無いので、その表示は出さない。 -->
   <div class="gate" id="bindGate" style="display:none;">
     <div class="gate-card">
-      <p class="gate-eyebrow">FIRST TIME</p>
+      <p class="gate-eyebrow">綁定帳號</p>
       <h2>第一次使用，請先綁定</h2>
       <p class="gate-text">
         這是你第一次用 LINE 打開這個畫面。請輸入<b>班表上的姓名</b>和店長給你的<b>綁定碼</b>，
@@ -87,7 +87,7 @@ window.APP_AUTH_MODE = 'liff';
        只是導線，不代表權限。 -->
   <div class="gate" id="chooseGate" style="display:none;">
     <div class="gate-card">
-      <p class="gate-eyebrow">WELCOME</p>
+      <p class="gate-eyebrow">選擇畫面</p>
       <h2>要進入哪個畫面？</h2>
       <p class="gate-text">
         <b id="chooseName"></b><br>
@@ -122,8 +122,8 @@ window.APP_AUTH_MODE = 'liff';
       </div>
       <!-- 管理員兼員工のときだけ出る（管理頁は外部ブラウザで開く） -->
       <div class="admin-link-row" id="adminLinkRow" style="display:none;">
-        <span class="admin-badge">ADMIN</span>
-        <a href="admin.html" id="toAdminLink">你也是管理員 — 查看全員班表 →</a>
+        <span class="admin-badge">管理員</span>
+        <a href="admin.html" id="toAdminLink">查看全員班表<span class="i i-next" aria-hidden="true"></span></a>
       </div>
     </div>
 
@@ -146,7 +146,7 @@ window.APP_AUTH_MODE = 'liff';
     <div class="section">
       <div class="section-title"><span class="num">02</span><h2>點選下週希望上班的日期</h2></div>
       <p class="week-note" id="weekNote"></p>
-      <button class="btn-copy-week" id="copyLastWeekBtn">↩ 套用上週的班表</button>
+      <button class="btn-copy-week" id="copyLastWeekBtn"><span class="i i-repeat" aria-hidden="true"></span>套用上週的班表</button>
       <p class="copy-week-hint">只會填還空著的日子，已經填好的不會被改掉。</p>
       <div class="day-strip" id="dayStrip"></div>
     </div>
@@ -241,9 +241,9 @@ window.APP_AUTH_MODE = 'liff';
         <p class="rank-note" id="paySimGoalNote"></p>
       </div>
 
-      <!-- ⚙ 設定（我的時薪・每月收入目標） -->
+      <!-- 設定（我的時薪・每月収入目標）。番号は付けず、アイコンで出す -->
       <div class="section">
-        <div class="section-title"><span class="num">⚙</span><h2>設定</h2></div>
+        <div class="section-title"><span class="i i-tune" aria-hidden="true"></span><h2>設定</h2></div>
         <div class="remind-fields">
           <label class="remind-field">
             <span class="rf-label">我的時薪（元）</span>
@@ -305,7 +305,7 @@ window.APP_AUTH_MODE = 'liff';
   </div>
   <p class="range-hint" id="rangeHint"></p>
 
-  <button class="off-btn" id="offBtn">🛌　排休（本日不上班）</button>
+  <button class="off-btn" id="offBtn">排休（這天不上班）</button>
   <div class="sheet-actions">
     <button class="btn-clear" id="clearBtn">刪除這天</button>
     <button class="btn-ok" id="okBtn">確認設定</button>
@@ -314,10 +314,10 @@ window.APP_AUTH_MODE = 'liff';
 
 <div class="stamp-toast" id="stampToast">已送出</div>
 
-<script src="js/config.js?v=20261113"></script>
-<script src="js/demo-data.js?v=20261129"></script>
-<script src="js/auth.js?v=20261113"></script>
-<script src="js/pay-sim.js?v=20261113"></script>
-<script src="js/app.js?v=20261129"></script>
+<script src="js/config.js?v=20261203c"></script>
+<script src="js/demo-data.js?v=20261203c"></script>
+<script src="js/auth.js?v=20261203c"></script>
+<script src="js/pay-sim.js?v=20261203c"></script>
+<script src="js/app.js?v=20261203c"></script>
 </body>
 </html>

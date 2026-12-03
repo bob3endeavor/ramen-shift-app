@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@600;700&family=Noto+Sans+TC:wght@400;500;700;900&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261113">
+<link rel="stylesheet" href="css/style.css?v=20261203c">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* 例外で画面が真っ白のまま終わらないよう、エラーを画面上に出す。 */
@@ -20,7 +20,7 @@
       el.className = 'fatal-error';
       (document.body || document.documentElement).appendChild(el);
     }
-    el.textContent = '⚠ 錯誤：' + msg;
+    el.textContent = '錯誤：' + msg;
     el.style.display = 'block';
   }
   window.addEventListener('error', function (e) {
@@ -43,7 +43,7 @@
 -->
 <div class="phone">
   <div class="noren">
-    <span class="demo-badge" id="demoBadge" style="display:none;">DEMO</span>
+    <span class="demo-badge" id="demoBadge" style="display:none;">示範模式</span>
     <p class="eyebrow">MOTONARI台北京站店</p>
     <h1>排班系統</h1>
     <p>員工請從 LINE 進入</p>
@@ -54,7 +54,7 @@
   <!-- ============ 員工向け：LINE へ案内（既定でこれが出る） ============ -->
   <div class="gate" id="staffGate" style="display:none;">
     <div class="gate-card">
-      <p class="gate-eyebrow">FOR STAFF</p>
+      <p class="gate-eyebrow">員工</p>
       <h2>請從 LINE 填班表</h2>
       <p class="gate-text">
         免登入，直接在 LINE 填班表：打開店家 LINE 官方帳號，
@@ -71,7 +71,7 @@
   <!-- ============ 管理員向け：Google 登入 ============ -->
   <div class="gate" id="authGate" style="display:none;">
     <div class="gate-card">
-      <p class="gate-eyebrow">ADMIN LOGIN</p>
+      <p class="gate-eyebrow">管理員登入</p>
       <h2>請以管理員帳號登入</h2>
       <p class="gate-text">
         只有登記在 <code>ADMIN_EMAILS</code> 裡的 Google 帳號可以進入管理頁。
@@ -82,14 +82,14 @@
         <span id="authBusyText">登入中…</span>
       </div>
       <p class="gate-error" id="authError"></p>
-      <button class="btn-link" id="backToStaffBtn">← 我是員工</button>
+      <button class="btn-link" id="backToStaffBtn"><span class="i i-prev" aria-hidden="true"></span>我是員工</button>
     </div>
   </div>
 
   <!-- ============ 管理員ではなかった ============ -->
   <div class="gate" id="denyGate" style="display:none;">
     <div class="gate-card">
-      <p class="gate-eyebrow">FORBIDDEN</p>
+      <p class="gate-eyebrow">權限不符</p>
       <h2>沒有管理權限</h2>
       <p class="gate-text">
         <b id="denyEmail"></b> 不在管理員名單內。<br>
@@ -101,8 +101,8 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261113"></script>
-<script src="js/auth.js?v=20261113"></script>
+<script src="js/config.js?v=20261203c"></script>
+<script src="js/auth.js?v=20261203c"></script>
 <script>
 /**
  * このページの役割は振り分けだけ：

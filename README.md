@@ -308,20 +308,34 @@ ID Token（LIFF 的 `liff.getIDToken()`）驗證，改用「LINE綁定」分頁�
 會塗紅底（`WEEKEND_HEADER_BG` = `#e06666`、黑字）。**資料列（第 3 列以下）
 一律不上底色**——那裡的黃／綠／灰是店長確認班表用的顏色，程式不碰。
 
-- 國定假日不手動維護，直接讀 Google 的公開假日日曆
-  `en.taiwan.official#holiday@group.v.calendar.google.com`（`taiwanHolidaySet_`）。
-- 塗色的時機有三個，都是冪等的：新分頁建立時（`createMonthSheet_`）、
+- 國定假日用 `Code.gs` 裡的 `TW_HOLIDAYS_BY_YEAR`（`taiwanHolidaySet_`）。
+  內容是人事行政總處「政府行政機關辦公日曆表」的放假日，**含補假**，
+  不含單純的週末（週末靠星期判斷）。**不讀任何外部服務**。
+  > 以前讀 Google 的公開假日日曆
+  > `en.taiwan.official#holiday@group.v.calendar.google.com`，但正式帳號
+  > 的 `getCalendarById` 回傳 **null**（不是例外——不是權限問題，是
+  > 「看不到這個日曆」），國定假日整批消失。公開日曆的 ID 拼法會跟著
+  > Google 改，CalendarApp 也看不到帳號沒訂閱的日曆。一年二十幾個固定
+  > 日期不值得背一個會安靜壞掉的外部依賴，所以 2026-12-05 改成內建表。
+- **補班日（補上班的星期六）**寫在 `TW_MAKEUP_WORKDAYS_BY_YEAR`，
+  列進去的那天**即使是週六也不會紅**。2025 下半年修法改成「只補假不補班」，
+  所以 2026・2027 兩年都是空的；制度改回來就補進表裡。
+  （這是外部日曆原理上給不了的資訊。）
+- 標題第 2 列的**星期也每次重寫**（`refreshHeaderDowLabels_`）。
+  分頁名「12月排班班表」沒有年份，跨年沿用時只有顏色會按當年重算，
+  星期會留在去年而差一天（2026-12-05 踩到：週五被塗紅）。
+  星期和顏色一定要出自同一組 `(year, month)`，入口是 `refreshMonthHeader_`。
+- 重畫的時機有三個，都是冪等的：新分頁建立時（`createMonthSheet_`）、
   每週一的觸發器（`ensureUpcomingMonthSheets`）、以及跨月欄位
   （`ensureMonthSheetOverflow_`，每週重新設定一次）。
-- ⚠ **日曆讀不到的時候，只有週末會變紅，而且看起來像成功。**
-  最常見的原因是貼回 `Code.gs` 之後**沒有重新授權 CalendarApp**
-  （`appsscript.json` 沒有寫死 `oauthScopes`，權限是從程式碼推斷的，
-  所以新服務第一次出現時要重新同意一次）。
+- ⚠ **表裡缺那一年的時候，只有週末會變紅，而且看起來像成功。**
   判斷方式：在 Apps Script 編輯器執行 `whichSpreadsheet()`，看
-  **`國定假日`** 那一行是 `讀得到（本月 N 天）` 還是 `（讀不到！…）`。
-  詳細步驟見 [`docs/DEPLOY.md`](docs/DEPLOY.md) 的 B-3。
-- **補班日（補上班的星期六）也會是紅底。** 公開日曆是不是會把補班排進去
-  還沒在實機確認過，所以遇到補班的月份請順手看一下那一欄。
+  **`國定假日`** 那一行是 `表內有今年與明年（本月 N 天）` 還是
+  `（表裡缺年份！…）`。明年的辦公日曆表大約每年 6〜7 月公告，
+  出了就在 `TW_HOLIDAYS_BY_YEAR` 補一年
+  （`tests/apps-script-pure.test.cjs` 的「祝日表の中身」也要補，
+  才擋得住漏填和打錯）。詳細步驟見
+  [`docs/DEPLOY.md`](docs/DEPLOY.md) 的 B-3。
 - 舊版本曾經在**資料列**塗週末色（`#fdeaea` 粉紅／`#eaf1fb` 淺藍）。
   要洗掉的話執行一次 `manualClearOldWeekendBg()`：**只**比對這兩個色碼，
   店長手塗的黃／綠不會被動到，11月分頁跳過，每個分頁洗掉幾格會寫進紀錄
@@ -363,11 +377,11 @@ npm run dev        # npx serve frontend -l 4173
 
 そのあと**エディタから `whichSpreadsheet()` を一度だけ実行**してください。
 `appsscript.json` に `oauthScopes` を書いていないので権限は推論任せで、
-新しいサービス（例：祝日カレンダーの `CalendarApp`）を使い始めた版を
-貼ったときは**オーナーが再承認するまでその呼び出しだけ例外になります**。
-プログラムは全体が落ちないよう例外を飲むので、**失敗が成功に見えます**。
-`whichSpreadsheet()` は読み取りだけで、承認ダイアログを出しつつ
-`國定假日` などの確認行を印字します（詳細は
+新しいサービスを使い始めた版を貼ったときは**オーナーが再承認するまで
+その呼び出しだけ例外になります**。プログラムは全体が落ちないよう例外を
+飲むので、**失敗が成功に見えます**。`whichSpreadsheet()` は読み取りだけで、
+承認ダイアログを出しつつ `國定假日`（祝日表に今年と来年が入っているか）
+などの確認行を印字します（詳細は
 [`docs/DEPLOY.md`](docs/DEPLOY.md) の B-3）。
 
 | 変更したもの | Apps Script への貼り直し |

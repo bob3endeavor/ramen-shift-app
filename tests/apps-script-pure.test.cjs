@@ -44,10 +44,6 @@ function loadGas() {
       DigestAlgorithm: { SHA_256: 's' },
       MacAlgorithm: { HMAC_SHA_256: 'h' },
     };
-    // 祝日カレンダーはテストごとに差し替える（__cal.impl に関数を入れる。
-    // null のままなら「カレンダーが見つからない」扱い）
-    const __cal = { impl: null };
-    const CalendarApp = { getCalendarById: function (id) { return __cal.impl ? __cal.impl(id) : null; } };
     const MailApp = { sendEmail() {} };
     const GmailApp = {};
     const Drive = {};
@@ -59,9 +55,10 @@ function loadGas() {
     'parseShiftCell_', 'cellColorStatus_', 'round1_', 'isHHMM_', 'toMin_',
     'validateAutoShiftApplyEntry_', 'autoShiftWishFor_', 'AUTO_SHIFT_NEEDS_DEFAULT_ROWS',
     // 見出しの土日・祝日の色（データ行には付けない）まわり
-    'taiwanHolidayRead_', 'holidayCalendarStatus_', 'refreshHeaderWeekendHolidayColors_',
-    'clearOldWeekendBg_', 'HEADER_BG', 'WEEKEND_HEADER_BG', 'WEEKEND_HEADER_FONT',
-    'OLD_SUNDAY_BG_', 'OLD_SATURDAY_BG_', '__cal',
+    'taiwanHolidayRead_', 'holidayTableStatus_', 'refreshHeaderWeekendHolidayColors_',
+    'refreshMonthHeader_', 'clearOldWeekendBg_', 'HEADER_BG',
+    'TW_HOLIDAYS_BY_YEAR', 'TW_MAKEUP_WORKDAYS_BY_YEAR', 'WEEKEND_HEADER_BG', 'WEEKEND_HEADER_FONT',
+    'OLD_SUNDAY_BG_', 'OLD_SATURDAY_BG_',
     // 外部検証のブレーカー（UrlFetch の枠を外から削られないようにする）
     'verifyBreakerOpen_', 'noteVerifyFailure_', 'VERIFY_FAIL_LIMIT', 'VERIFY_TRIP_KEY',
   ];
@@ -204,80 +201,133 @@ test('初期の必要人數（金・土は閉店22:00、土日は人数が多い
  * 成功に見える）をここで固定しておく。
  * ========================================================== */
 
-/** 見出しに塗られた色だけを覚える分頁のふり */
+/** 見出しに塗られた色と、書き直された値を覚える分頁のふり */
 function fakeHeaderSheet(name) {
   const painted = {};                       // 欄番号 -> { bg, font }
+  const wrote = {};                         // 行番号 -> { [欄番号]: 値 }
   return {
     painted: painted,
+    wrote: wrote,
     getName: () => name,
-    getRange(row, col) {
+    getRange(row, col, numRows, numCols) {
       const cell = painted[col] || (painted[col] = {});
       const api = {
         setBackground(bg) { cell.bg = bg; return api; },
         setFontColor(fc) { cell.font = fc; return api; },
+        setNumberFormat() { return api; },
+        setValues(values) {
+          const line = wrote[row] || (wrote[row] = {});
+          values[0].forEach(function (v, i) { line[col + i] = v; });
+          return api;
+        },
       };
       return api;
     },
   };
 }
 
-/** 2026-12-25 だけを祝日として返すカレンダーのふり */
-function fakeHolidayCal(isoDays) {
-  return {
-    getEvents: () => isoDays.map((iso) => {
-      const p = iso.split('-').map(Number);
-      const d = new Date(p[0], p[1] - 1, p[2]);
-      return { isAllDayEvent: () => true, getAllDayStartDate: () => d };
-    }),
-  };
-}
-
 const FIRST_DAY_COL = 4;                    // D 欄 = 1 日
 const colOf = (day) => FIRST_DAY_COL + day - 1;
 
-test('見出しは土日と祝日だけ赤くなる（2026年12月）', () => {
-  g.__cal.impl = () => fakeHolidayCal(['2026-12-25']);
+test('見出しは土日と祝日だけ赤くなる（2026年12月・組み込みの祝日表）', () => {
   const sheet = fakeHeaderSheet('12月排班班表（test-holiday-ok）');
   g.refreshHeaderWeekendHolidayColors_(sheet, 2026, 12);
-  g.__cal.impl = null;
 
   // 2026/12/1 は火曜。土日は 5,6,12,13,19,20,26,27
   eqDeep('12/5（土）は赤', sheet.painted[colOf(5)].bg, g.WEEKEND_HEADER_BG);
   eqDeep('12/6（日）は赤', sheet.painted[colOf(6)].bg, g.WEEKEND_HEADER_BG);
   eqDeep('赤い見出しの字は黒', sheet.painted[colOf(6)].font, g.WEEKEND_HEADER_FONT);
-  eqDeep('12/25（祝日・金）も赤', sheet.painted[colOf(25)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/25（行憲紀念日・金）も赤', sheet.painted[colOf(25)].bg, g.WEEKEND_HEADER_BG);
   eqDeep('12/24（平日）は通常色', sheet.painted[colOf(24)].bg, g.HEADER_BG);
   eqDeep('12/1（火）は通常色', sheet.painted[colOf(1)].bg, g.HEADER_BG);
   eqDeep('通常色の見出しは字色を既定に戻す', sheet.painted[colOf(1)].font, null);
   eqDeep('月末までで止まる（31日まで）', Object.keys(sheet.painted).length, 31);
 });
 
-test('カレンダーが読めないと土日だけ赤くなる（＝失敗が成功に見える経路）', () => {
-  g.__cal.impl = () => { throw new Error('ScriptError: Authorization is required'); };
-  const sheet = fakeHeaderSheet('12月排班班表（test-holiday-denied）');
-  g.refreshHeaderWeekendHolidayColors_(sheet, 2026, 12);
+test('祝日表の中身（人事行政總處の辦公日曆表どおり）', () => {
+  // 外部サービスを読まないので、ここが唯一の出典。年を足したら
+  // このテストにも足して「入れ忘れ・打ち間違い」を止める。
+  const h2026 = g.TW_HOLIDAYS_BY_YEAR[2026];
+  eqDeep('2026 は 22 日', h2026.length, 22);
+  eqDeep('2026 元旦', h2026.indexOf('2026-01-01') >= 0, true);
+  eqDeep('2026 小年夜（2/15）', h2026.indexOf('2026-02-15') >= 0, true);
+  eqDeep('2026 春節の補假（2/20）', h2026.indexOf('2026-02-20') >= 0, true);
+  eqDeep('2026 和平紀念日の補假（2/27・金）', h2026.indexOf('2026-02-27') >= 0, true);
+  eqDeep('2026 光復節の補假（10/26）', h2026.indexOf('2026-10-26') >= 0, true);
+  eqDeep('2026 行憲紀念日（12/25）', h2026.indexOf('2026-12-25') >= 0, true);
+  eqDeep('ただの土日は入れない（2026-12-12）', h2026.indexOf('2026-12-12'), -1);
 
-  eqDeep('土日は赤いまま', sheet.painted[colOf(5)].bg, g.WEEKEND_HEADER_BG);
-  eqDeep('祝日は塗られない', sheet.painted[colOf(25)].bg, g.HEADER_BG);
+  const h2027 = g.TW_HOLIDAYS_BY_YEAR[2027];
+  eqDeep('2027 は 24 日', h2027.length, 24);
+  eqDeep('2027 春節は 2/4 から', h2027.indexOf('2027-02-04') >= 0, true);
+  eqDeep('2027 春節の補假は 2/10 まで', h2027.indexOf('2027-02-10') >= 0, true);
+  eqDeep('2027 行憲紀念日は土曜なので前日が補假（12/24）', h2027.indexOf('2027-12-24') >= 0, true);
+  eqDeep('2027 翌年元旦の補假（12/31）', h2027.indexOf('2027-12-31') >= 0, true);
 
-  // だから「読めたか」を別に言えないといけない
-  const st = g.holidayCalendarStatus_();
-  eqDeep('status が失敗を伝える', st.ok, false);
-  eqDeep('status に理由が入る', /Authorization/.test(st.error), true);
-  g.__cal.impl = null;
+  // 全部 YYYY-MM-DD で、その年のもので、昇順に並んでいること
+  Object.keys(g.TW_HOLIDAYS_BY_YEAR).forEach((y) => {
+    const list = g.TW_HOLIDAYS_BY_YEAR[y];
+    list.forEach((iso) => {
+      eqDeep(iso + ' は YYYY-MM-DD', /^\d{4}-\d{2}-\d{2}$/.test(iso), true);
+      eqDeep(iso + ' は ' + y + ' 年', iso.slice(0, 4), String(y));
+    });
+    eqDeep(y + ' 年は昇順・重複なし', list, list.slice().sort().filter((v, i, a) => a.indexOf(v) === i));
+  });
 });
 
-test('祝日カレンダーの status（読めない／読める）', () => {
-  g.__cal.impl = null;                      // getCalendarById が null を返す
-  const missing = g.holidayCalendarStatus_();
-  eqDeep('カレンダーが無いのも失敗', missing.ok, false);
-  eqDeep('理由が空ではない', missing.error.length > 0, true);
+test('表に無い年は土日だけ赤くなり、status が理由を言う', () => {
+  // 外部サービスに繋がないので「黙って祝日が消える」経路はこれだけ。
+  // 年を足し忘れたことに気づけるよう、status と whichSpreadsheet で言う。
+  const sheet = fakeHeaderSheet('12月排班班表（test-year-missing）');
+  eqDeep('2035 は表に無い', !g.TW_HOLIDAYS_BY_YEAR[2035], true);
+  g.refreshHeaderWeekendHolidayColors_(sheet, 2035, 12);
 
-  g.__cal.impl = () => fakeHolidayCal([]);
-  const ok = g.holidayCalendarStatus_();
-  g.__cal.impl = null;
-  eqDeep('読めれば ok', ok.ok, true);
-  eqDeep('読めればエラーなし', ok.error, '');
+  // 2035/12/1 は土曜
+  eqDeep('土曜は赤いまま', sheet.painted[colOf(1)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/25（火）は塗られない', sheet.painted[colOf(25)].bg, g.HEADER_BG);
+
+  const r = g.taiwanHolidayRead_(new Date(2035, 11, 1), new Date(2036, 0, 1));
+  eqDeep('理由に年が出る', r.error.indexOf('2035') >= 0, true);
+  eqDeep('祝日は空', Object.keys(r.set).length, 0);
+});
+
+test('補班日（振替出勤の土曜）は土曜でも赤くしない', () => {
+  // 2026・2027 は補班ゼロ（2025 年下半期の法改正）。制度が戻ったときに
+  // 表へ足すだけで効くことを、ここで固定しておく。
+  g.TW_MAKEUP_WORKDAYS_BY_YEAR[2026] = ['2026-12-05'];
+  const sheet = fakeHeaderSheet('12月排班班表（test-makeup）');
+  g.refreshHeaderWeekendHolidayColors_(sheet, 2026, 12);
+  g.TW_MAKEUP_WORKDAYS_BY_YEAR[2026] = [];
+
+  eqDeep('補班の 12/5（土）は通常色', sheet.painted[colOf(5)].bg, g.HEADER_BG);
+  eqDeep('隣の 12/6（日）は赤いまま', sheet.painted[colOf(6)].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/25（祝日）も赤いまま', sheet.painted[colOf(25)].bg, g.WEEKEND_HEADER_BG);
+});
+
+test('祝日の読み出しは [start, end) の外を混ぜない', () => {
+  // ここを間違えると色は合っていても whichSpreadsheet の
+  // 「本月 N 天」が年間の数になり、確認の役に立たなくなる。
+  const dec = g.taiwanHolidayRead_(new Date(2026, 11, 1), new Date(2027, 0, 1));
+  eqDeep('2026年12月は 12/25 だけ', Object.keys(dec.set), ['2026-12-25']);
+
+  const jan = g.taiwanHolidayRead_(new Date(2026, 0, 1), new Date(2026, 1, 1));
+  eqDeep('2026年1月は元旦だけ', Object.keys(jan.set), ['2026-01-01']);
+
+  // 年をまたぐ範囲（跨月の鏡像欄が年末に使う形）
+  const span = g.taiwanHolidayRead_(new Date(2026, 11, 28), new Date(2027, 0, 4));
+  eqDeep('12/28〜1/3 は 2027 元旦だけ', Object.keys(span.set), ['2027-01-01']);
+});
+
+test('祝日表の status（今年と来年が入っているか・本月の件数）', () => {
+  const st = g.holidayTableStatus_();
+  eqDeep('今年（2026）は入っている', st.ok, true);
+  eqDeep('入っていればエラーなし', st.error, '');
+  // 「本月」の件数（2026年12月なら行憲紀念日の 1 日だけ）
+  const now = new Date();
+  const thisMonth = g.taiwanHolidayRead_(
+    new Date(now.getFullYear(), now.getMonth(), 1),
+    new Date(now.getFullYear(), now.getMonth() + 1, 1));
+  eqDeep('本月の件数が合う', st.count, Object.keys(thisMonth.set).length);
 });
 
 test('旧版が週末に塗った色だけを消す（手で塗った色は触らない・空の名簿は 0）', () => {

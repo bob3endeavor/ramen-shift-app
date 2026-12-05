@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-12-03 verify-breaker';
+const CODE_VERSION = '2026-12-05 holiday-table';
 
 /* ============================================================
  * Script Properties
@@ -420,72 +420,211 @@ const HEADER_BG = '#f0ece1';     // 1〜2 列目（見出しと星期）
 const WEEKEND_HEADER_BG = '#e06666';
 const WEEKEND_HEADER_FONT = '#000000';
 
-// 台湾の國定假日判定は Google の公開祝日カレンダーをそのまま使う
-// （毎年の手入力を避けるため）。CalendarApp で読めない場合は土日だけ
-// 赤くする（祝日判定だけ諦める。致命的には壊れない）。
-const TW_HOLIDAY_CALENDAR_ID = 'en.taiwan.official#holiday@group.v.calendar.google.com';
+// 台湾の國定假日（放假日）。**外部サービスは読まない**（組み込みの表）。
+//
+// なぜ表なのか（2026-12-05 に方針変更）：以前は Google の公開祝日日曆
+// `en.taiwan.official#holiday@...` を CalendarApp で読んでいたが、本番の
+// 帳號では getCalendarById が **null**（例外ではない＝権限ではなく
+// 「見えない」）を返して祝日が丸ごと落ちた。公開日曆の ID の綴りは
+// Google 側の都合で変わるし、CalendarApp は帳號が購読していない日曆を
+// 見られないことがある。年 20 日ほどの決まった日付のために、黙って
+// 落ちる外部依存を抱える価値はない。表なら必ず同じ結果になり、
+// **補班日**（下の表）も書ける —— 日曆には入らない情報なので、
+// これは外部依存では原理的に扱えなかった。
+//
+// 出典：行政院人事行政總處「政府行政機關辦公日曆表」。
+// 週末に当たった祝日の**補假**（振替休）も入れる。ただの土日は入れない
+// （土日は曜日で赤くなる）。翌年ぶんは毎年 6〜7 月頃に公告されるので、
+// 出たら年を 1 つ足す（tests/apps-script-pure.test.cjs の
+// 「祝日表の中身」にも足すと入れ忘れに気づける）。
+const TW_HOLIDAYS_BY_YEAR = {
+  // 115 年。補班なし
+  2026: [
+    '2026-01-01',                                           // 開國紀念日（四）
+    '2026-02-15', '2026-02-16', '2026-02-17', '2026-02-18',  // 小年夜・除夕・初一・初二
+    '2026-02-19', '2026-02-20',                              // 初三・補假
+    '2026-02-27', '2026-02-28',                              // 和平紀念日（土）＋前日補假
+    '2026-04-03', '2026-04-04', '2026-04-05', '2026-04-06',  // 兒童節・清明節とその補假
+    '2026-05-01',                                            // 勞動節（五）
+    '2026-06-19',                                            // 端午節（五）
+    '2026-09-25',                                            // 中秋節（五）
+    '2026-09-28',                                            // 教師節（一）
+    '2026-10-09', '2026-10-10',                              // 國慶日（土）＋前日補假
+    '2026-10-25', '2026-10-26',                              // 光復節（日）＋翌日補假
+    '2026-12-25',                                            // 行憲紀念日（五）
+  ],
+  // 116 年。補班なし
+  2027: [
+    '2027-01-01',                                            // 開國紀念日（五）
+    '2027-02-04', '2027-02-05', '2027-02-06', '2027-02-07',  // 小年夜・除夕・初一・初二
+    '2027-02-08', '2027-02-09', '2027-02-10',                // 初三・補假・補假
+    '2027-02-28', '2027-03-01',                              // 和平紀念日（日）＋翌日補假
+    '2027-04-04', '2027-04-05', '2027-04-06',                // 兒童節・清明節＋補假
+    '2027-04-30', '2027-05-01',                              // 勞動節（土）＋前日補假
+    '2027-06-09',                                            // 端午節（三）
+    '2027-09-15',                                            // 中秋節（三）
+    '2027-09-28',                                            // 教師節（二）
+    '2027-10-10', '2027-10-11',                              // 國慶日（日）＋翌日補假
+    '2027-10-25',                                            // 光復節（一）
+    '2027-12-24', '2027-12-25',                              // 行憲紀念日（土）＋前日補假
+    '2027-12-31',                                            // 翌年元旦（土）の前日補假
+  ],
+};
+
+// 補班日（振替出勤の土曜）。ここに入れた日は**土曜でも赤くしない**。
+// 2025 年下半期の法改正で「補假はするが補班はしない」運用になったので
+// 2026・2027 は 1 日も無い。制度が戻ったら年ごとに足す。
+const TW_MAKEUP_WORKDAYS_BY_YEAR = {
+  2026: [],
+  2027: [],
+};
+
+/**
+ * 表に入っている日付のうち [start, end) に入るものを
+ * { 'YYYY-MM-DD': true } に畳む。
+ *
+ * 範囲で絞るのは、色を塗る側は月内の日しか引かないので実害が無い一方、
+ * whichSpreadsheet() の「本月 N 天」が年間の件数になってしまい、
+ * 確認の役に立たなくなるため。
+ */
+function twDateSet_(byYear, years, start, end) {
+  const set = {};
+  const lo = start.getTime();
+  const hi = end.getTime();
+  years.forEach(function (y) {
+    (byYear[y] || []).forEach(function (iso) {
+      const t = parseISO_(iso).getTime();
+      if (t >= lo && t < hi) set[iso] = true;
+    });
+  });
+  return set;
+}
+
+/** [start, end) に掛かる年（跨年の範囲でも両方返す） */
+function twYearsInRange_(start, end) {
+  const years = [];
+  const last = new Date(end.getTime() - 1).getFullYear();
+  for (let y = start.getFullYear(); y <= last; y++) years.push(y);
+  return years;
+}
 
 /**
  * [start, end) の祝日を読む。戻り値は { set, error }。
  *
  * **失敗が「成功」に見えないように、理由を呼び出し側へ返す**のがここの要点。
- * CalendarApp は貼り直したあとオーナーが再承認するまで例外を投げるので、
- * 握り潰すと「土日だけ赤い班表」が正常な結果と区別できなくなる。
+ * 外部サービスを読まなくなったので、残る失敗は「その年を表に足し忘れた」
+ * だけ。握り潰すと「土日だけ赤い班表」が正常な結果と区別できなくなる。
  * 色を塗る側（refreshHeaderWeekendHolidayColors_）は error でも続行するが、
- * whichSpreadsheet() はこの error を表示して「読めていない」と言う。
+ * whichSpreadsheet() はこの error を表示して「表に無い」と言う。
  */
 function taiwanHolidayRead_(start, end) {
-  const set = {};
-  try {
-    const cal = CalendarApp.getCalendarById(TW_HOLIDAY_CALENDAR_ID);
-    if (!cal) {
-      return { set: set, error: '找不到國定假日日曆（日曆 ID 不對，或這個帳號看不到它）' };
-    }
-    cal.getEvents(start, end).forEach(function (ev) {
-      const d = ev.isAllDayEvent() ? ev.getAllDayStartDate() : ev.getStartTime();
-      set[isoDate_(d)] = true;
-    });
-    return { set: set, error: '' };
-  } catch (e) {
-    // だいたいは「貼り直したあと CalendarApp の権限を再承認していない」
-    return { set: set, error: String(e) };
-  }
+  const years = twYearsInRange_(start, end);
+  const missing = years.filter(function (y) { return !TW_HOLIDAYS_BY_YEAR[y]; });
+  return {
+    set: twDateSet_(TW_HOLIDAYS_BY_YEAR, years, start, end),
+    error: missing.length
+      ? '國定假日表に ' + missing.join('、') + ' 年が無い（標題は週末だけ紅くなる）。'
+        + 'apps-script/Code.gs の TW_HOLIDAYS_BY_YEAR に'
+        + '人事行政總處「政府行政機關辦公日曆表」の放假日を足してください'
+      : '',
+  };
 }
 
-/** [start, end) の範囲にある台湾の祝日を 'yyyy-M-d'（isoDate_ と同じ形式）の集合で返す */
+/** [start, end) の範囲にある台湾の祝日を 'YYYY-MM-DD'（isoDate_ と同じ形式）の集合で返す */
 function taiwanHolidaySet_(start, end) {
   const r = taiwanHolidayRead_(start, end);
-  if (r.error) {
-    Logger.log('台湾の祝日カレンダーを読めなかった（見出しは土日のみ赤くなる）：' + r.error);
-  }
+  if (r.error) Logger.log('祝日表が足りない（見出しは土日のみ赤くなる）：' + r.error);
   return r.set;
 }
 
+/** [start, end) の範囲にある補班日（赤くしない土日）を集合で返す */
+function taiwanMakeupWorkdaySet_(start, end) {
+  return twDateSet_(TW_MAKEUP_WORKDAYS_BY_YEAR, twYearsInRange_(start, end), start, end);
+}
+
 /**
- * 祝日カレンダーが読めているかを「今月」で試す（whichSpreadsheet() 用）。
- * 戻り値は { ok, count, error }。
+ * その日の見出しを赤くするか。土日・祝日は赤、ただし補班日は赤くしない
+ * （振替出勤なので普通の勤務日）。
  */
-function holidayCalendarStatus_() {
+function twHeaderIsRed_(d, holidaySet, makeupSet) {
+  const iso = isoDate_(d);
+  if (makeupSet[iso]) return false;
+  return d.getDay() === 0 || d.getDay() === 6 || !!holidaySet[iso];
+}
+
+/**
+ * 祝日表が「今年」と「来年」を持っているかを調べる（whichSpreadsheet() 用）。
+ * 戻り値は { ok, count, error }。count は今月の祝日の数。
+ *
+ * 来年も見るのは、年末に翌月の分頁ができる（ensureUpcomingMonthSheets が
+ * 「下個月」も揃える）ため。12 月に来年ぶんが無いと、1 月の分頁が
+ * 土日だけ赤い状態で作られる。
+ */
+function holidayTableStatus_() {
   const now = new Date();
   const y = now.getFullYear();
   const m = now.getMonth();            // 0 始まり
-  const r = taiwanHolidayRead_(new Date(y, m, 1), new Date(y, m + 1, 1));
+  const thisMonth = taiwanHolidayRead_(new Date(y, m, 1), new Date(y, m + 1, 1));
+  const span = taiwanHolidayRead_(new Date(y, 0, 1), new Date(y + 2, 0, 1));
   return {
-    ok: !r.error,
-    count: Object.keys(r.set).length,
-    error: r.error,
+    ok: !span.error,
+    count: Object.keys(thisMonth.set).length,
+    error: span.error,
   };
+}
+
+/**
+ * 見出し（2 行目＝星期）を (year, month) で書き直す。
+ *
+ * なぜ要るか：星期ラベルは createMonthSheet_ が分頁を作るときに一度だけ
+ * 書く。分頁名「12月排班班表」には年が入らず、parseMonthSheetName_ /
+ * monthSheet_ は年の無い名前を**今年**として扱うので、年を越すと去年の
+ * 12月の分頁がそのまま今年の 12月として使われる。色（下の関数）は毎週
+ * その年で塗り直されるのに、ラベルだけ去年のまま残る——これが
+ * 「五・六が赤い（本当は六・日）」のように 1 日ずれて見える原因だった
+ * （2025/12/1=月、2026/12/1=火）。ラベルと色は必ず同じ (year, month)
+ * から出すこと。呼ぶのは refreshMonthHeader_ 経由で。
+ */
+function refreshHeaderDowLabels_(sheet, year, month) {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const firstDataCol = EMAIL_COL + 1;
+
+  const dayNums = [];
+  const dowNames = [];
+  for (let day = 1; day <= daysInMonth; day++) {
+    dayNums.push(day);
+    dowNames.push(DOW_ZH_GS[new Date(year, month - 1, day).getDay()]);
+  }
+  // 1 行目の日付（1..31）は年に依らないが、以前の版が跨月の鏡像欄を
+  // 足したあとに月の長さが変わっていると残骸が混ざるので一緒に置き直す。
+  sheet.getRange(1, firstDataCol, 1, daysInMonth).setValues([dayNums]);
+  sheet.getRange(2, firstDataCol, 1, daysInMonth).setValues([dowNames]);
+
+  // 1 行目を書き換えたので dayColumn_ の快取を捨てる
+  delete __headerCache[sheet.getName()];
+}
+
+/**
+ * 見出し（1・2 行目）の星期ラベルと土日・祝日の色を、まとめて
+ * 同じ (year, month) で揃える。既存の分頁に対して毎週呼ぶ入口。
+ */
+function refreshMonthHeader_(sheet, year, month) {
+  refreshHeaderDowLabels_(sheet, year, month);
+  refreshHeaderWeekendHolidayColors_(sheet, year, month);
 }
 
 /** 見出し（1・2 行目）の土日・祝日の列を WEEKEND_HEADER_BG に、他を HEADER_BG に塗り直す */
 function refreshHeaderWeekendHolidayColors_(sheet, year, month) {
   const daysInMonth = new Date(year, month, 0).getDate();
   const firstDataCol = EMAIL_COL + 1;
-  const holidaySet = taiwanHolidaySet_(new Date(year, month - 1, 1), new Date(year, month, 1));
+  const monthStart = new Date(year, month - 1, 1);
+  const monthEnd = new Date(year, month, 1);
+  const holidaySet = taiwanHolidaySet_(monthStart, monthEnd);
+  const makeupSet = taiwanMakeupWorkdaySet_(monthStart, monthEnd);
 
   for (let i = 0; i < daysInMonth; i++) {
     const d = new Date(year, month - 1, i + 1);
-    const isRed = d.getDay() === 0 || d.getDay() === 6 || holidaySet[isoDate_(d)];
+    const isRed = twHeaderIsRed_(d, holidaySet, makeupSet);
     const range = sheet.getRange(1, firstDataCol + i, 2, 1);
     if (isRed) {
       range.setBackground(WEEKEND_HEADER_BG).setFontColor(WEEKEND_HEADER_FONT);
@@ -623,13 +762,13 @@ function whichSpreadsheet() {
     ? '已設定（每週一）'
     : '（未設定！請執行 installMonthSheetTrigger）'));
 
-  // 貼り直したあと CalendarApp を再承認したかの確認はここでやる。
-  // （この行のために whichSpreadsheet 自体が CalendarApp を触るので、
-  //   編輯器から実行すれば未承認なら承認ダイアログが出る）
-  const hol = holidayCalendarStatus_();
+  // 祝日は組み込みの表（TW_HOLIDAYS_BY_YEAR）なので、ここで見るのは
+  // 「今年と来年が表に入っているか」。年末に来年ぶんが無いと、1 月の
+  // 分頁が土日だけ赤い状態で作られる。
+  const hol = holidayTableStatus_();
   lines.push('國定假日　：' + (hol.ok
-    ? '讀得到（本月 ' + hol.count + ' 天）'
-    : '（讀不到！標題只會把週末塗紅）' + hol.error));
+    ? '表內有今年與明年（本月 ' + hol.count + ' 天）'
+    : '（表裡缺年份！標題只會把週末塗紅）' + hol.error));
 
   const rs = monthSheets.length ? rosterSheet_() : null;
   if (rs) {
@@ -703,14 +842,17 @@ function ensureUpcomingMonthSheets() {
       created.push(name);
     } else {
       // 既存の分頁は createMonthSheet_ の中を通らないので、ここで見出しの
-      // 土日・祝日の色を塗り直す（祝日は年によって変わるので毎週更新する）。
+      // 星期ラベルと土日・祝日の色を塗り直す（祝日は年によって変わるので
+      // 毎週更新する）。
       // データ行の旧・週末色の掃除（clearOldWeekendBg_）はここでは呼ばない：
       // 店長がデータ行に手動で塗る確定チェックの色（黄色・緑など）と同じ
       // 行範囲なので、觸發器で毎週自動実行するのは危険。一度だけ手動で
       // 実行する（Apps Script エディタの関数選択で manualClearOldWeekendBg
       // を選ぶ。clearOldWeekendBg_ 自体は引数が要るので直接は選べない）。
+      // 星期ラベルも一緒に塗り直す（年の無い分頁名を使い回していると
+      // ラベルだけ去年のまま残り、色と 1 日ずれる）
       const sheet = monthSheet_(year, month);
-      if (sheet) refreshHeaderWeekendHolidayColors_(sheet, year, month);
+      if (sheet) refreshMonthHeader_(sheet, year, month);
     }
     months.push({ year: year, month: month });
   });
@@ -809,7 +951,10 @@ function ensureMonthSheetOverflow_(sheet, year, month) {
   const firstCol = EMAIL_COL + daysInMonth + 1;
   const nextName = String(next.getName()).replace(/'/g, "''");
 
-  const holidaySet = taiwanHolidaySet_(new Date(year, month, 1), new Date(year, month, overflowDays + 1));
+  const ovStart = new Date(year, month, 1);
+  const ovEnd = new Date(year, month, overflowDays + 1);
+  const holidaySet = taiwanHolidaySet_(ovStart, ovEnd);
+  const makeupSet = taiwanMakeupWorkdaySet_(ovStart, ovEnd);
 
   const labels = [];
   const dows = [];
@@ -818,7 +963,7 @@ function ensureMonthSheetOverflow_(sheet, year, month) {
     const d = new Date(year, month, i + 1);     // month は 1 始まりなので翌月の 1 日から
     labels.push((d.getMonth() + 1) + '/' + d.getDate());
     dows.push(DOW_ZH_GS[d.getDay()]);
-    isWeekendOrHoliday.push(d.getDay() === 0 || d.getDay() === 6 || !!holidaySet[isoDate_(d)]);
+    isWeekendOrHoliday.push(twHeaderIsRed_(d, holidaySet, makeupSet));
   }
 
   // --- ヘッダー（1 行目＝日付ラベル、2 行目＝星期）---
@@ -1042,7 +1187,7 @@ function createMonthSheet_(ss, year, month) {
     .setWrap(true);
 
   // データ行（3 行目以降）は白のまま。週末・祝日の印は見出し行だけに付ける。
-  refreshHeaderWeekendHolidayColors_(sheet, year, month);
+  refreshMonthHeader_(sheet, year, month);
 
   sheet.setColumnWidth(ROLE_COL, 88);
   sheet.setColumnWidth(NAME_COL, 92);

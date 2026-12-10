@@ -55,11 +55,13 @@
 | 值 | 在哪裡 | 公開？ |
 | --- | --- | --- |
 | `API_URL`、`API_TOKEN`、`GOOGLE_CLIENT_ID` | `frontend/js/config.js`（已 commit、GitHub Pages 會配送） | **公開**。`API_TOKEN` 只是擋隨機亂打的門閂，不是身分驗證 |
-| `JOIN_CODE`、`ADMIN_EMAILS`、`LINE_WEBHOOK_KEY`、`LINE_CHANNEL_ACCESS_TOKEN`、`REPORT_SUMMARY_API_KEY` | Script Properties | **不公開**，也不要寫進 repo |
+| `JOIN_CODE`、`ADMIN_EMAILS`、`LINE_WEBHOOK_KEY`、`LINE_CHANNEL_ACCESS_TOKEN`、`REPORT_SUMMARY_API_KEY`、`DAILY_HOURS_API_KEY` | Script Properties | **不公開**，也不要寫進 repo |
 
 真正守著資料的是**每次請求都驗 ID Token**（簽章、有效期、`aud`），
 `doGet` / `doPost` 在共享 token 之後一定接 `resolveIdentity_`，沒有例外
-（只有 `action=ping` 與 LINE 的 callback／webhook 走在前面）。
+（只有 `action=ping`、LINE 的 callback／webhook，以及日報連携的
+`POST action=getDailyHours` 走在前面 —— 後者的門閂是 `DAILY_HOURS_API_KEY`，
+**沒設定就一律拒絕**，而且只回店舖合計的分鐘數與人數，不回姓名）。
 會花錢的那條路 —— 用官方帳號發 LINE 訊息 —— 門閂是
 `LINE_WEBHOOK_KEY`，不在 repo 裡。
 （Apps Script 讀不到請求標頭，所以沒辦法驗 `X-Line-Signature`，
@@ -189,7 +191,7 @@ ID Token（LIFF 的 `liff.getIDToken()`）驗證，改用「LINE綁定」分頁�
 | POST | `testAdminNotify` | 僅管理員 | 送一則測試通知到店主的個人 LINE |
 | POST | `unlinkAdminNotify` | 僅管理員 | 解除提交通知的收件帳號 |
 
-另外有兩條不走上面這套驗證的路徑（對方都沒有 Google 帳號也不知道
+另外有三條不走上面這套驗證的路徑（對方都沒有 Google 帳號也不知道
 `API_TOKEN`）：
 
 - `POST ?line={LINE_WEBHOOK_KEY}` — LINE 的 Webhook。用來記住群組 ID、
@@ -197,6 +199,41 @@ ID Token（LIFF 的 `liff.getIDToken()`）驗證，改用「LINE綁定」分頁�
   **這裡不會寫入綁定**（寫入只走要綁定碼的 LIFF 畫面）。
 - `GET ?code=...&state=...` — LINE Login 的 callback。`state` 是後端自己用
   HMAC 簽過的（裡面有姓名與 nonce），所以能確認「這是誰的連結」。
+- `POST action=getDailyHours` — 日報（taipei-salesreport）拿「那一天的工時」。
+  詳見下一節。
+
+### 日報連携：`POST action=getDailyHours`
+
+taipei-salesreport 的日報要把「那一天的營業額」與「那一天的工時」排在一起看，
+所以開了這一條。**叫的人不是人，是對面那台伺服器**，沒有 Google 帳號也拿不到
+ID Token，所以這一條（也只有這一條）不驗身分，改用一組獨立的鑰匙。
+
+```
+POST {WEBAPP_URL}
+Content-Type: application/json
+
+{ "action": "getDailyHours", "date": "2026-12-06", "key": "{DAILY_HOURS_API_KEY}" }
+```
+
+```json
+{ "ok": true, "date": "2026-12-06", "minutes": 1710, "peopleCount": 6 }
+```
+
+- 🔒 **只回店舖合計**：分鐘數與「那天有排班的人數」。姓名、時段、職稱都不回。
+- 鑰匙放在**本文的 `key`**，不放查詢字串（查詢字串會留在請求紀錄裡）。
+  Apps Script 讀不到請求標頭，所以沒辦法用 `Authorization: Bearer`。
+  同樣的理由，`doGet` 沒有這個 action —— GET 只能把鑰匙放在網址上。
+- `DAILY_HOURS_API_KEY` **沒設定就一律 `unauthorized`**（fail-closed）。
+  這一條沒有第二道門，忘記設定時要卡住，不是變成誰都能查。
+  值用長的亂數（錯誤次數不計數也不鎖 —— Apps Script 讀不到來源 IP，
+  一計數就只能連正規的呼叫一起鎖，反而給了對外停擺的開關）。
+- 數法是本月時數（`monthMinutesByPerson_`）的日次版：**不看儲存格的背景色**，
+  讀得出兩個時刻就加，排休與空白算 0。也就是說這是**班表上的預定**，
+  不是「確定的實績」，跟員工頁「本月累計時數」同一種數字。
+- 分頁或日期欄位找不到時，回 `ok:true, minutes:0` 再附 `note`
+  （`month_sheet_not_found` / `day_column_not_found` / `roster_empty`）。
+  下個月的分頁還沒建立之類的情況不是錯誤，不該讓對面的日報掛掉。
+  日期本身不合（`2026-02-31`、`2026/12/06`、沒帶）才回 `ok:false, error:'bad_date'`。
 
 ## LINE 催繳提醒
 

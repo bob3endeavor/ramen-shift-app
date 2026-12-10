@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-12-07 header-by-lookup';
+const CODE_VERSION = '2026-12-10 daily-hours-api';
 
 /* ============================================================
  * Script Properties
@@ -86,6 +86,13 @@ function setupProperties() {
     //    具体例は載せない（例として書いた文字列は真っ先に試されるため）。
     // 未設定なら綁定そのものを拒否する（誰でも姓名を名乗れる状態に戻さないため）。
     JOIN_CODE: 'PASTE_JOIN_CODE_IN_SCRIPT_PROPERTIES',
+
+    // ⚠ 日報連携（taipei-salesreport → action=getDailyHours）の鍵。
+    // これも repo には書かない。「專案設定 > 指令碼屬性」で
+    // DAILY_HOURS_API_KEY を追加し、向こうの同名の Secret と同じ値を入れる。
+    // 値は長い乱数にすること（この 1 本は ID Token を見ないので、鍵だけが門）。
+    // 未設定なら getDailyHours は一律 unauthorized（fail-closed）。
+    DAILY_HOURS_API_KEY: 'PASTE_DAILY_HOURS_API_KEY_IN_SCRIPT_PROPERTIES',
   };
 
   // PASTE_ 開頭的預留值不寫入，避免覆蓋掉已經設好的實際值
@@ -1559,6 +1566,32 @@ function checkSharedToken_(provided) {
   const expected = getToken_();
   if (!expected) return true;
   return provided === expected;
+}
+
+/**
+ * taipei-salesreport（日報）が `action=getDailyHours` を叩くときの鍵。
+ * プロパティ名は向こうの Secret 名と**同一**にしてある
+ * （REPORT_SUMMARY_API_KEY と同じ流儀。取り違えを防ぐため）。
+ */
+function dailyHoursApiKey_() { return (props_().getProperty('DAILY_HOURS_API_KEY') || '').trim(); }
+
+/**
+ * 日報連携の鍵の照合。
+ *
+ * API_TOKEN（checkSharedToken_）とは逆に、**未設定なら通さない**。
+ * この 1 本だけは ID Token を見ないので、設定を忘れた瞬間に
+ * 「誰でも店舗の時數を引ける」状態になるため fail-closed にしてある。
+ *
+ * 間違いを数えて締め出すことは**しない**。Apps Script は来訪元の IP が
+ * 読めないので、数えると「外から連打されると正規の呼び出しも止まる」
+ * 止め方しかできない。代わりに鍵を長い乱数にすること（setupProperties 参照）。
+ */
+function checkDailyHoursKey_(provided) {
+  const expected = dailyHoursApiKey_();
+  if (!isSet_(expected)) return false;
+  const given = String(provided == null ? '' : provided).trim();
+  if (!given) return false;
+  return given === expected;
 }
 
 /* ============================================================
@@ -3904,6 +3937,66 @@ function weekSubtotal_(who, dates) {
   };
 }
 
+/* ------------------------------------------------------------
+ * 日次の店舗合計時數（taipei-salesreport 連携）
+ * ------------------------------------------------------------
+ * 向こうの日報が「その日の営業額」と並べて人件費の目安を出すために、
+ * **店舗合計の分数と人数だけ**を返す。氏名は返さない（§「哪些值是公開的」）。
+ *
+ * 数え方は monthMinutesByPerson_ の日次版 —— セルの背景色は見ず、
+ * 読める時刻 2 つをそのまま足す（排休・空白・時刻でない字は 0）。
+ * つまり「確定した実績」ではなく**班表に入っている予定**の合計で、
+ * 員工頁の「本月累計時數」と同じ性質の数字になる。
+ * ---------------------------------------------------------- */
+
+/**
+ * 日付欄 1 本ぶんの表示文字列（員工の行だけ）から分数と人数を数える。
+ * 試算表を触らないので tests/apps-script-pure.test.cjs で確かめられる。
+ */
+function dailyMinutesTotal_(cellTexts) {
+  let minutes = 0, peopleCount = 0;
+  for (let i = 0; i < cellTexts.length; i++) {
+    const shift = parseShiftCell_(cellTexts[i]);
+    if (!shift || shift.off) continue;
+    const mins = shiftMinutes_(shift);
+    if (mins > 0) { minutes += mins; peopleCount++; }
+  }
+  return { minutes: minutes, peopleCount: peopleCount };
+}
+
+/**
+ * action=getDailyHours の中身。呼び出し元はサーバー（人ではない）なので
+ * 身分は見ず、鍵だけで通す。鍵の照合は doPost 側で済んでいる。
+ *
+ * 分頁・日付欄が無いのは**異常ではない**（来月の分頁がまだ無い、など）。
+ * 0 を error で返すと向こうの日報が落ちるので、ok:true + note で返して
+ * 「数字は 0、理由はこれ」と言う。
+ */
+function handleGetDailyHours_(body) {
+  const dateStr = String((body && body.date) || '').trim();
+  // AutoShift.gs の実在日判定を使う（2026-02-31 のような日を弾く）
+  const d = autoShiftRealDate_(dateStr);
+  if (!d) return jsonOut_({ ok: false, error: 'bad_date' });
+
+  const out = { ok: true, date: dateStr, minutes: 0, peopleCount: 0 };
+
+  const sheet = monthSheet_(d.getFullYear(), d.getMonth() + 1);
+  if (!sheet) { out.note = 'month_sheet_not_found'; return jsonOut_(out); }
+
+  // 日付欄の位置は 1 行目だけが決める（dayColumn_。位置で決め打ちしない）
+  const col = dayColumn_(sheet, d.getDate());
+  if (col === -1) { out.note = 'day_column_not_found'; return jsonOut_(out); }
+
+  const people = getRoster_(sheet);
+  if (!people.length) { out.note = 'roster_empty'; return jsonOut_(out); }
+
+  const texts = sheet.getRange(STAFF_START_ROW, col, people.length, 1).getDisplayValues();
+  const sum = dailyMinutesTotal_(texts.map(function (row) { return row[0]; }));
+  out.minutes = sum.minutes;
+  out.peopleCount = sum.peopleCount;
+  return jsonOut_(out);
+}
+
 /** 管理員專用：全員姓名、職稱、Email */
 function handleGetAdminRoster_(who) {
   if (!who.isAdmin) return jsonOut_({ ok: false, error: 'admin_only' });
@@ -4346,6 +4439,15 @@ function doPost(e) {
     // 正体は URL の ?line=... で判定する。詳細は handleLineWebhook_ を参照。
     if (e && e.parameter && e.parameter.line) return handleLineWebhook_(e, body);
 
+    // 日報連携（taipei-salesreport）の 1 本だけは ID Token を要らない。
+    // 呼ぶのは人ではなく向こうのサーバーで、Google 帳號を持たないため。
+    // 鍵は**本文の key** で受ける（クエリ文字列だとリクエストログに残る。
+    // だから doGet には置かない —— GET には action=getDailyHours が無い）。
+    if (body.action === 'getDailyHours') {
+      if (!checkDailyHoursKey_(body.key)) return jsonOut_({ ok: false, error: 'unauthorized' });
+      return handleGetDailyHours_(body);
+    }
+
     if (!checkSharedToken_(body.token)) {
       return jsonOut_({ ok: false, error: 'unauthorized' });
     }
@@ -4621,6 +4723,25 @@ function selfTest() {
     rankingExclusionReason_(exclusionRows, { name: '山田太郎 TARO' }), 'fulltime_excluded');
   eq('名簿に名前が無ければ exclusion は not_found',
     rankingExclusionReason_(exclusionRows, { name: '該月分頁にいない人' }), 'staff_not_found_in_month_sheet');
+
+  // --- 日次の店舗合計時數（taipei-salesreport の日報が引く。氏名は返さない）
+  const dayCells = ['11:00\n15:00', '排休\nday off', '', '17:00\n21:30', 'これは時刻ではない'];
+  eq('その日の合計分数（排休・空白・時刻でない字は0）',
+    dailyMinutesTotal_(dayCells).minutes, 240 + 270);
+  eq('その日の人数は「時間が入っている人」だけ',
+    dailyMinutesTotal_(dayCells).peopleCount, 2);
+  eq('誰も入っていない日は0分', dailyMinutesTotal_(['', '排休']).minutes, 0);
+  eq('誰も入っていない日は0人', dailyMinutesTotal_(['', '排休']).peopleCount, 0);
+  eq('空配列でも落ちない', dailyMinutesTotal_([]).minutes, 0);
+  // 鍵は未設定なら一律拒否（この1本は ID Token を見ないので fail-closed）
+  eq('日報連携：空の鍵は一律拒絕', checkDailyHoursKey_(''), false);
+  eq('日報連携：null の鍵は一律拒絕', checkDailyHoursKey_(null), false);
+  if (isSet_(dailyHoursApiKey_())) {
+    eq('日報連携：正しい鍵は通る', checkDailyHoursKey_(dailyHoursApiKey_()), true);
+    eq('日報連携：違う鍵は拒絕', checkDailyHoursKey_(dailyHoursApiKey_() + 'X'), false);
+  } else {
+    eq('日報連携：未設定なら一律拒絕（fail-closed）', checkDailyHoursKey_('whatever'), false);
+  }
 
   // --- 薪資模擬（STEP 3：設定の保存・引き継ぎ）
   eq('時給：未入力はnull（変更しない）', normIntInRange_(undefined, 0, 10000), null);

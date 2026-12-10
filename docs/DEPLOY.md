@@ -159,6 +159,7 @@
    | `GOOGLE_CLIENT_ID` | A 步驟拿到的 OAuth 用戶端 ID。後端用它檢查 ID Token 的 `aud` |
    | `ADMIN_EMAILS` | 管理員 Email，逗號分隔，例如 `owner@gmail.com,manager@gmail.com` |
    | `JOIN_CODE` | 綁定碼。員工第一次綁定姓名時要輸入，店長私下告訴新人。自己想一組英數字即可，**不要用文件或程式碼裡出現過的字串**（這個 repo 是公開的，範例字串會被第一個試） |
+   | `DAILY_HOURS_API_KEY` |（選用）taipei-salesreport 的日報要拿「那一天的工時」時才需要。值跟對面同名的 Secret 一致，用**長的亂數**。沒設定的話 `action=getDailyHours` 一律被拒絕（其他功能不受影響） |
 
    設定完可在「專案設定 > 指令碼屬性 (Script Properties)」確認或修改，
    **改管理員名單與綁定碼都不需要重新部署程式碼**。

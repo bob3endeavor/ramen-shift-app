@@ -24,8 +24,19 @@ function loadGas() {
   const autoShift = fs.readFileSync(path.join(ROOT, 'apps-script/AutoShift.gs'), 'utf8');
 
   const stubs = `
-    const SpreadsheetApp = { flush() {}, getActiveSpreadsheet: () => null, openById: () => null };
-    const PropertiesService = { getScriptProperties: () => ({ getProperty: () => null, setProperty() {}, deleteProperty() {} }) };
+    // 試算表とプロパティだけは「差し替えられるスタブ」にしてある。
+    // 既定は今までどおり（SS は無い／プロパティは全部未設定）なので、
+    // 使わないテストの見え方は変わらない。使うテストは
+    // __setFakeSpreadsheet() / __props で中身を入れる。
+    let __fakeSS = null;
+    const SpreadsheetApp = { flush() {}, getActiveSpreadsheet: () => __fakeSS, openById: () => __fakeSS };
+    function __setFakeSpreadsheet(ss) { __fakeSS = ss; }
+    const __props = {};
+    const PropertiesService = { getScriptProperties: () => ({
+      getProperty: (k) => (k in __props ? __props[k] : null),
+      setProperty(k, v) { __props[k] = String(v); },
+      deleteProperty(k) { delete __props[k]; },
+    }) };
     const LockService = { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) };
     const UrlFetchApp = { fetch: () => ({ getResponseCode: () => 200, getContentText: () => '{}' }) };
     const CacheService = { getScriptCache: () => ({ get: () => null, put() {} }) };
@@ -63,6 +74,10 @@ function loadGas() {
     'OLD_SUNDAY_BG_', 'OLD_SATURDAY_BG_',
     // 外部検証のブレーカー（UrlFetch の枠を外から削られないようにする）
     'verifyBreakerOpen_', 'noteVerifyFailure_', 'VERIFY_FAIL_LIMIT', 'VERIFY_TRIP_KEY',
+    // 日次の店舗合計時數（taipei-salesreport 連携）
+    'dailyMinutesTotal_', 'handleGetDailyHours_', 'checkDailyHoursKey_', 'dailyHoursApiKey_',
+    // 差し替え用のスタブ（上の stubs を参照）
+    '__setFakeSpreadsheet', '__props',
   ];
   
   const factory = new Function(`
@@ -502,4 +517,147 @@ test('ブレーカーは Google と LINE で同じ鍵を共有する（UrlFetch 
   // 鍵が消えた（＝TTL 切れ）ら、また外へ出られる
   delete cache.store[g.VERIFY_TRIP_KEY];
   eqDeep('TTL が切れれば閉じる', g.verifyBreakerOpen_(cache), false);
+});
+
+
+/* ============================================================
+ * 日次の店舗合計時數（POST action=getDailyHours）
+ * ------------------------------------------------------------
+ * 向こう（taipei-salesreport）の日報が、その日の営業額と並べて
+ * 人件費の目安を出すために叩く。**氏名は返さない**ので、
+ * 返り値に姓名が混ざっていないことも確かめる。
+ * ========================================================== */
+
+/** 月の分頁 1 枚のふり。grid は 1 行目＝日付標題、3 行目から員工 */
+function fakeSheet(name, grid) {
+  function val(r, c) {
+    const row = grid[r - 1] || [];
+    return row[c - 1] === undefined ? '' : row[c - 1];
+  }
+  return {
+    getName: () => name,
+    getLastRow: () => grid.length,
+    getLastColumn: () => Math.max.apply(null, grid.map((r) => r.length)),
+    getRange(row, col, numRows, numCols) {
+      const n = numRows === undefined ? 1 : numRows;
+      const m = numCols === undefined ? 1 : numCols;
+      const block = [];
+      for (let r = row; r < row + n; r++) {
+        const line = [];
+        for (let c = col; c < col + m; c++) line.push(val(r, c));
+        block.push(line);
+      }
+      return {
+        getValues: () => block,
+        getDisplayValues: () => block.map((line) => line.map(String)),
+        getDisplayValue: () => String(block[0][0]),
+      };
+    },
+  };
+}
+
+/**
+ * 12 月の分頁。日付欄の位置は 1 行目だけが決める（位置では決め打ちしない）ので、
+ * わざと D 欄を 1 本空けてずらし、**7 日の標題だけ抜いてある**
+ * （手で欄をいじった分頁のつもり。day_column_not_found の確認用）。
+ */
+function fakeDecemberSheet() {
+  const SHIFTS = { 6: { '王大明': '11:00@15:00', '李小華': '排休@day off', '張三': '17:00@21:30' } };
+
+  const header = ['職稱', '姓名', 'Email', ''];
+  for (let day = 1; day <= 31; day++) header.push(day === 7 ? '' : day);
+
+  function staffRow(role, name, email) {
+    const row = [role, name, email, ''];
+    for (let day = 1; day <= 31; day++) {
+      const cell = (SHIFTS[day] || {})[name] || '';
+      row.push(cell.replace('@', '\n'));
+    }
+    return row;
+  }
+
+  return fakeSheet('12月排班班表', [
+    header,
+    ['', '', '', ''],
+    staffRow('PT', '王大明', 'w@example.com'),
+    staffRow('正職', '李小華', ''),
+    staffRow('PT', '張三', ''),
+  ]);
+}
+
+const december = fakeDecemberSheet();
+g.__setFakeSpreadsheet({
+  getSheetByName: (n) => (n === december.getName() ? december : null),
+  getSheets: () => [december],
+});
+
+function dailyHours(date) {
+  return JSON.parse(g.handleGetDailyHours_({ action: 'getDailyHours', date: date }));
+}
+
+test('日付欄 1 本から分数と人数を数える（排休・空白・時刻でない字は 0）', () => {
+  const cells = ['11:00\n15:00', '排休\nday off', '', '17:00\n21:30', 'これは時刻ではない'];
+  eqDeep('合計分数', g.dailyMinutesTotal_(cells).minutes, 240 + 270);
+  eqDeep('人数は時間が入っている人だけ', g.dailyMinutesTotal_(cells).peopleCount, 2);
+  eqDeep('誰も入っていない日は 0 分', g.dailyMinutesTotal_(['', '排休']).minutes, 0);
+  eqDeep('誰も入っていない日は 0 人', g.dailyMinutesTotal_(['', '排休']).peopleCount, 0);
+  eqDeep('空配列でも落ちない', g.dailyMinutesTotal_([]), { minutes: 0, peopleCount: 0 });
+});
+
+test('getDailyHours は店舗合計の分数と人数だけを返す（氏名は返さない）', () => {
+  const res = dailyHours('2026-12-06');
+  eqDeep('ok', res.ok, true);
+  eqDeep('聞かれた日をそのまま返す', res.date, '2026-12-06');
+  eqDeep('合計分数（王 240 + 張 270、李は排休で 0）', res.minutes, 510);
+  eqDeep('人数は 2（排休は数えない）', res.peopleCount, 2);
+  eqDeep('氏名は混ざらない', JSON.stringify(res).indexOf('王大明'), -1);
+  eqDeep('余計な印（note）は付けない', 'note' in res, false);
+});
+
+test('誰も入っていない日も 0 を返す（空の日と「欄が無い」を混ぜない）', () => {
+  const res = dailyHours('2026-12-09');
+  eqDeep('ok', res.ok, true);
+  eqDeep('0 分', res.minutes, 0);
+  eqDeep('0 人', res.peopleCount, 0);
+  eqDeep('note は付かない（欄はある）', 'note' in res, false);
+});
+
+test('日付欄・分頁が無いのは異常ではない（ok:true + note で返す）', () => {
+  // 1 行目に「7」が無い分頁（手で欄をいじった状態）
+  const noCol = dailyHours('2026-12-07');
+  eqDeep('ok のまま', noCol.ok, true);
+  eqDeep('理由を note で言う', noCol.note, 'day_column_not_found');
+  eqDeep('分数は 0', noCol.minutes, 0);
+  eqDeep('人数は 0', noCol.peopleCount, 0);
+
+  // 11 月の分頁はそもそも無い（来月の分頁がまだ無い、過去の月を消した等）
+  const noSheet = dailyHours('2026-11-06');
+  eqDeep('ok のまま', noSheet.ok, true);
+  eqDeep('理由を note で言う', noSheet.note, 'month_sheet_not_found');
+  eqDeep('分数は 0', noSheet.minutes, 0);
+});
+
+test('実在しない日・形の違う日は error で返す（0 と混ぜない）', () => {
+  eqDeep('2026-02-31', dailyHours('2026-02-31').error, 'bad_date');
+  eqDeep('2026/12/06', dailyHours('2026/12/06').error, 'bad_date');
+  eqDeep('空', dailyHours('').error, 'bad_date');
+  eqDeep('date ごと無い', JSON.parse(g.handleGetDailyHours_({})).error, 'bad_date');
+});
+
+test('鍵は未設定なら一律拒否（この 1 本は ID Token を見ない）', () => {
+  delete g.__props.DAILY_HOURS_API_KEY;
+  eqDeep('未設定なら何を出しても通さない', g.checkDailyHoursKey_('whatever'), false);
+  eqDeep('未設定で空を出しても通さない', g.checkDailyHoursKey_(''), false);
+
+  g.__props.DAILY_HOURS_API_KEY = 'PASTE_DAILY_HOURS_API_KEY_IN_SCRIPT_PROPERTIES';
+  eqDeep('PASTE_ の佔位字串は未設定とみなす',
+    g.checkDailyHoursKey_('PASTE_DAILY_HOURS_API_KEY_IN_SCRIPT_PROPERTIES'), false);
+
+  g.__props.DAILY_HOURS_API_KEY = 'k3y-from-salesreport';
+  eqDeep('正しい鍵は通る', g.checkDailyHoursKey_('k3y-from-salesreport'), true);
+  eqDeep('前後の空白は吸収する', g.checkDailyHoursKey_(' k3y-from-salesreport '), true);
+  eqDeep('違う鍵は拒否', g.checkDailyHoursKey_('k3y-from-salesreport-x'), false);
+  eqDeep('空は拒否', g.checkDailyHoursKey_(''), false);
+  eqDeep('null は拒否', g.checkDailyHoursKey_(null), false);
+  delete g.__props.DAILY_HOURS_API_KEY;
 });

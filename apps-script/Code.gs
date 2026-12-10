@@ -3950,6 +3950,27 @@ function weekSubtotal_(who, dates) {
  * ---------------------------------------------------------- */
 
 /**
+ * 聞ける範囲（今日から見て過去 92 日・未来 31 日）。
+ *
+ * **monthSheet_ は年を見ない。**『12月排班班表』という名前だけで分頁を引くので、
+ * 去年の 12 月を聞かれても今年の 12 月の分頁に当たり、別の年の数字を
+ * ok:true で返してしまう（AutoShift の date_wrong_year と同じ穴）。
+ * 日報が欲しいのは「その日・直近の月」なので、同じ月名が一周して戻ってくる
+ * 12 か月よりずっと手前で切る。範囲内なら、その月名の分頁は必ず最新の
+ * 1 つ＝聞かれた年のものになる。
+ */
+const DAILY_HOURS_MAX_PAST_DAYS = 92;
+const DAILY_HOURS_MAX_FUTURE_DAYS = 31;
+
+/** 聞かれた日が上の範囲に入っているか（時刻は見ない。日付だけで数える） */
+function dailyHoursDateInRange_(d, now) {
+  const asked = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((asked - today) / 86400000);
+  return days <= DAILY_HOURS_MAX_FUTURE_DAYS && days >= -DAILY_HOURS_MAX_PAST_DAYS;
+}
+
+/**
  * 日付欄 1 本ぶんの表示文字列（員工の行だけ）から分数と人数を数える。
  * 試算表を触らないので tests/apps-script-pure.test.cjs で確かめられる。
  */
@@ -3970,18 +3991,32 @@ function dailyMinutesTotal_(cellTexts) {
  *
  * 分頁・日付欄が無いのは**異常ではない**（来月の分頁がまだ無い、など）。
  * 0 を error で返すと向こうの日報が落ちるので、ok:true + note で返して
- * 「数字は 0、理由はこれ」と言う。
+ * 「数字は 0、理由はこれ」と言う。逆に「聞き方がおかしい」ものは
+ * error で返す —— 0 として返すと、向こうの日報に「その日は誰も
+ * 働いていない」と出てしまい、気づけない。
+ *
+ * now は今日（省略時は実行時刻）。テストから固定の日を渡せるようにしてある。
  */
-function handleGetDailyHours_(body) {
+function handleGetDailyHours_(body, now) {
   const dateStr = String((body && body.date) || '').trim();
   // AutoShift.gs の実在日判定を使う（2026-02-31 のような日を弾く）
   const d = autoShiftRealDate_(dateStr);
   if (!d) return jsonOut_({ ok: false, error: 'bad_date' });
 
+  // 古すぎる・先すぎる日は「別の年の分頁の数字」になりかねないので断る
+  if (!dailyHoursDateInRange_(d, now || new Date())) {
+    return jsonOut_({ ok: false, error: 'date_out_of_range' });
+  }
+
   const out = { ok: true, date: dateStr, minutes: 0, peopleCount: 0 };
 
   const sheet = monthSheet_(d.getFullYear(), d.getMonth() + 1);
   if (!sheet) { out.note = 'month_sheet_not_found'; return jsonOut_(out); }
+
+  // 中身が空の分頁（名前だけ手で作った等）。getLastColumn() は 0 を返し、
+  // headerRow_ の getRange(1, 1, 1, 0) が例外になる —— そのままだと
+  // doPost の catch が生の例外文字列を返し、約束した note にならない。
+  if (sheet.getLastColumn() < 1) { out.note = 'month_sheet_empty'; return jsonOut_(out); }
 
   // 日付欄の位置は 1 行目だけが決める（dayColumn_。位置で決め打ちしない）
   const col = dayColumn_(sheet, d.getDate());
@@ -4733,6 +4768,15 @@ function selfTest() {
   eq('誰も入っていない日は0分', dailyMinutesTotal_(['', '排休']).minutes, 0);
   eq('誰も入っていない日は0人', dailyMinutesTotal_(['', '排休']).peopleCount, 0);
   eq('空配列でも落ちない', dailyMinutesTotal_([]).minutes, 0);
+  // 聞ける範囲（monthSheet_ は年を見ないので、古すぎる日は断る）
+  const dhNow = new Date(2026, 11, 10);   // 2026-12-10
+  eq('今日は聞ける', dailyHoursDateInRange_(new Date(2026, 11, 10), dhNow), true);
+  eq('92日前は聞ける', dailyHoursDateInRange_(new Date(2026, 8, 9), dhNow), true);
+  eq('93日前は断る', dailyHoursDateInRange_(new Date(2026, 8, 8), dhNow), false);
+  eq('31日後は聞ける', dailyHoursDateInRange_(new Date(2027, 0, 10), dhNow), true);
+  eq('32日後は断る', dailyHoursDateInRange_(new Date(2027, 0, 11), dhNow), false);
+  eq('去年の同じ月は断る（今年の分頁に当たるため）',
+    dailyHoursDateInRange_(new Date(2025, 11, 6), dhNow), false);
   // 鍵は未設定なら一律拒否（この1本は ID Token を見ないので fail-closed）
   eq('日報連携：空の鍵は一律拒絕', checkDailyHoursKey_(''), false);
   eq('日報連携：null の鍵は一律拒絕', checkDailyHoursKey_(null), false);

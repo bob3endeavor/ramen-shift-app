@@ -76,6 +76,9 @@ function loadGas() {
     'verifyBreakerOpen_', 'noteVerifyFailure_', 'VERIFY_FAIL_LIMIT', 'VERIFY_TRIP_KEY',
     // 日次の店舗合計時數（taipei-salesreport 連携）
     'dailyMinutesTotal_', 'handleGetDailyHours_', 'checkDailyHoursKey_', 'dailyHoursApiKey_',
+    'dailyHoursDateInRange_',
+    // 公開の入口そのもの（鍵の関門・GET に経路が無いことを守るため）
+    'doPost', 'doGet',
     // 差し替え用のスタブ（上の stubs を参照）
     '__setFakeSpreadsheet', '__props',
   ];
@@ -537,10 +540,14 @@ function fakeSheet(name, grid) {
   return {
     getName: () => name,
     getLastRow: () => grid.length,
-    getLastColumn: () => Math.max.apply(null, grid.map((r) => r.length)),
+    // 「確保された列」ではなく「中身のある最終列」。空の分頁は 0。
+    getLastColumn: () => grid.reduce((max, r) => Math.max(max, r.length), 0),
     getRange(row, col, numRows, numCols) {
       const n = numRows === undefined ? 1 : numRows;
       const m = numCols === undefined ? 1 : numCols;
+      // GAS は 0 行／0 列の範囲を例外にする。ここで素通りさせると、
+      // 空の分頁で落ちるのを見逃す（Codex のレビュー 2 件目）。
+      if (n < 1 || m < 1) throw new Error('The number of rows/columns in the range must be at least 1');
       const block = [];
       for (let r = row; r < row + n; r++) {
         const line = [];
@@ -586,13 +593,22 @@ function fakeDecemberSheet() {
 }
 
 const december = fakeDecemberSheet();
+// 名前だけ手で作った分頁（1 行目すら無い）。getLastColumn() が 0 を返す。
+const emptyNovember = fakeSheet('11月排班班表', []);
+const sheetsByName = {};
+sheetsByName[december.getName()] = december;
+sheetsByName[emptyNovember.getName()] = emptyNovember;
 g.__setFakeSpreadsheet({
-  getSheetByName: (n) => (n === december.getName() ? december : null),
-  getSheets: () => [december],
+  getSheetByName: (n) => (n in sheetsByName ? sheetsByName[n] : null),
+  getSheets: () => [december, emptyNovember],
 });
 
+// 「今日」は固定して渡す。実行した日によって結果が変わるテストにしないため
+// （聞ける範囲の判定が今日を見る）。
+const NOW = new Date(2026, 11, 10);   // 2026-12-10
+
 function dailyHours(date) {
-  return JSON.parse(g.handleGetDailyHours_({ action: 'getDailyHours', date: date }));
+  return JSON.parse(g.handleGetDailyHours_({ action: 'getDailyHours', date: date }, NOW));
 }
 
 test('日付欄 1 本から分数と人数を数える（排休・空白・時刻でない字は 0）', () => {
@@ -610,8 +626,10 @@ test('getDailyHours は店舗合計の分数と人数だけを返す（氏名は
   eqDeep('聞かれた日をそのまま返す', res.date, '2026-12-06');
   eqDeep('合計分数（王 240 + 張 270、李は排休で 0）', res.minutes, 510);
   eqDeep('人数は 2（排休は数えない）', res.peopleCount, 2);
-  eqDeep('氏名は混ざらない', JSON.stringify(res).indexOf('王大明'), -1);
-  eqDeep('余計な印（note）は付けない', 'note' in res, false);
+  // 「王大明が入っていない」だけでは、別の人の姓名・職稱・時段が増えても通る。
+  // 返り値のキーそのものを固定して、増えたら落ちるようにする。
+  eqDeep('返すのはこの 4 つだけ（姓名・時段・職稱は返さない）',
+    Object.keys(res).sort(), ['date', 'minutes', 'ok', 'peopleCount']);
 });
 
 test('誰も入っていない日も 0 を返す（空の日と「欄が無い」を混ぜない）', () => {
@@ -630,11 +648,30 @@ test('日付欄・分頁が無いのは異常ではない（ok:true + note で�
   eqDeep('分数は 0', noCol.minutes, 0);
   eqDeep('人数は 0', noCol.peopleCount, 0);
 
-  // 11 月の分頁はそもそも無い（来月の分頁がまだ無い、過去の月を消した等）
-  const noSheet = dailyHours('2026-11-06');
+  // 10 月の分頁はそもそも無い（過去の月を消した、まだ建てていない等）
+  const noSheet = dailyHours('2026-10-06');
   eqDeep('ok のまま', noSheet.ok, true);
   eqDeep('理由を note で言う', noSheet.note, 'month_sheet_not_found');
   eqDeep('分数は 0', noSheet.minutes, 0);
+
+  // 11 月の分頁は名前だけあって中身が空（getLastColumn() が 0）。
+  // ここを見落とすと headerRow_ が例外を投げ、doPost の catch が
+  // 生の例外文字列を ok:false で返す（約束した note にならない）。
+  const empty = dailyHours('2026-11-06');
+  eqDeep('ok のまま', empty.ok, true);
+  eqDeep('理由を note で言う', empty.note, 'month_sheet_empty');
+  eqDeep('分数は 0', empty.minutes, 0);
+});
+
+test('古すぎる・先すぎる日は断る（別の年の分頁の数字を返さないため）', () => {
+  // monthSheet_ は年を見ないので、2025-12-06 は 2026 年の 12 月の分頁に当たる。
+  // ここが素通りすると、別の年の数字を ok:true で返す。
+  eqDeep('去年の同じ月', dailyHours('2025-12-06').error, 'date_out_of_range');
+  eqDeep('去年の同じ月の数字は返さない', 'minutes' in dailyHours('2025-12-06'), false);
+  eqDeep('92 日前は聞ける', dailyHours('2026-09-09').ok, true);
+  eqDeep('93 日前は断る', dailyHours('2026-09-08').error, 'date_out_of_range');
+  eqDeep('31 日後は聞ける', dailyHours('2027-01-10').ok, true);
+  eqDeep('32 日後は断る', dailyHours('2027-01-11').error, 'date_out_of_range');
 });
 
 test('実在しない日・形の違う日は error で返す（0 と混ぜない）', () => {
@@ -642,6 +679,74 @@ test('実在しない日・形の違う日は error で返す（0 と混ぜな�
   eqDeep('2026/12/06', dailyHours('2026/12/06').error, 'bad_date');
   eqDeep('空', dailyHours('').error, 'bad_date');
   eqDeep('date ごと無い', JSON.parse(g.handleGetDailyHours_({})).error, 'bad_date');
+});
+
+/**
+ * ここまでは handleGetDailyHours_ / checkDailyHoursKey_ を直に呼んでいる。
+ * それだけだと **doPost の鍵チェックを消してもテストが全部通る**ので、
+ * 公開の入口（doPost / doGet）そのものを通して関門を守る。
+ * 日付は「今日」を使う（doPost は now を渡せないため）。分頁が無い月なら
+ * note が付くだけで、関門を越えたかどうかは ok / error で分かる。
+ */
+const REAL_KEY = 'k3y-from-salesreport';
+function postDailyHours(body, parameter) {
+  return JSON.parse(g.doPost({
+    parameter: parameter || {},
+    postData: { contents: JSON.stringify(body) },
+  }));
+}
+function todayISO() {
+  const d = new Date();
+  const p2 = (n) => (n < 10 ? '0' + n : '' + n);
+  return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+}
+
+test('doPost：正しい鍵だけが集計まで届く（鍵は本文の key だけ）', () => {
+  g.__props.DAILY_HOURS_API_KEY = REAL_KEY;
+  try {
+    const ok = postDailyHours({ action: 'getDailyHours', date: todayISO(), key: REAL_KEY });
+    eqDeep('正しい鍵なら通る', ok.ok, true);
+    eqDeep('分数は数字で返る', typeof ok.minutes, 'number');
+    eqDeep('人数も数字で返る', typeof ok.peopleCount, 'number');
+    eqDeep('姓名の欄は増えない',
+      Object.keys(ok).filter((k) => ['ok', 'date', 'minutes', 'peopleCount', 'note'].indexOf(k) === -1), []);
+
+    const wrong = postDailyHours({ action: 'getDailyHours', date: todayISO(), key: REAL_KEY + 'x' });
+    eqDeep('違う鍵は拒否', wrong.error, 'unauthorized');
+    eqDeep('違う鍵には数字を返さない', 'minutes' in wrong, false);
+
+    const none = postDailyHours({ action: 'getDailyHours', date: todayISO() });
+    eqDeep('鍵なしは拒否', none.error, 'unauthorized');
+
+    // クエリ文字列の鍵は受けない（網址はリクエスト紀錄に残るため）
+    const viaQuery = postDailyHours(
+      { action: 'getDailyHours', date: todayISO() }, { key: REAL_KEY });
+    eqDeep('クエリ文字列の鍵では通らない', viaQuery.error, 'unauthorized');
+
+    // 鍵は通ったが日付が壊れている＝関門の先（ハンドラ）まで届いている証拠
+    const badDate = postDailyHours({ action: 'getDailyHours', date: '2026/12/06', key: REAL_KEY });
+    eqDeep('鍵が合えばハンドラまで届く', badDate.error, 'bad_date');
+
+    // 鍵が未設定なら、正しい鍵を知っていても通らない（fail-closed）
+    delete g.__props.DAILY_HOURS_API_KEY;
+    const unset = postDailyHours({ action: 'getDailyHours', date: todayISO(), key: REAL_KEY });
+    eqDeep('鍵が未設定なら一律拒否', unset.error, 'unauthorized');
+  } finally {
+    delete g.__props.DAILY_HOURS_API_KEY;
+  }
+});
+
+test('doGet には getDailyHours の経路が無い（GET は鍵が網址に出る）', () => {
+  g.__props.DAILY_HOURS_API_KEY = REAL_KEY;
+  try {
+    const res = JSON.parse(g.doGet({
+      parameter: { action: 'getDailyHours', date: todayISO(), key: REAL_KEY },
+    }));
+    eqDeep('GET では通らない', res.ok, false);
+    eqDeep('GET では数字を返さない', 'minutes' in res, false);
+  } finally {
+    delete g.__props.DAILY_HOURS_API_KEY;
+  }
 });
 
 test('鍵は未設定なら一律拒否（この 1 本は ID Token を見ない）', () => {
@@ -653,10 +758,10 @@ test('鍵は未設定なら一律拒否（この 1 本は ID Token を見ない�
   eqDeep('PASTE_ の佔位字串は未設定とみなす',
     g.checkDailyHoursKey_('PASTE_DAILY_HOURS_API_KEY_IN_SCRIPT_PROPERTIES'), false);
 
-  g.__props.DAILY_HOURS_API_KEY = 'k3y-from-salesreport';
-  eqDeep('正しい鍵は通る', g.checkDailyHoursKey_('k3y-from-salesreport'), true);
-  eqDeep('前後の空白は吸収する', g.checkDailyHoursKey_(' k3y-from-salesreport '), true);
-  eqDeep('違う鍵は拒否', g.checkDailyHoursKey_('k3y-from-salesreport-x'), false);
+  g.__props.DAILY_HOURS_API_KEY = REAL_KEY;
+  eqDeep('正しい鍵は通る', g.checkDailyHoursKey_(REAL_KEY), true);
+  eqDeep('前後の空白は吸収する', g.checkDailyHoursKey_(' ' + REAL_KEY + ' '), true);
+  eqDeep('違う鍵は拒否', g.checkDailyHoursKey_(REAL_KEY + '-x'), false);
   eqDeep('空は拒否', g.checkDailyHoursKey_(''), false);
   eqDeep('null は拒否', g.checkDailyHoursKey_(null), false);
   delete g.__props.DAILY_HOURS_API_KEY;

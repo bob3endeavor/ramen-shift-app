@@ -231,9 +231,17 @@ Content-Type: application/json
   讀得出兩個時刻就加，排休與空白算 0。也就是說這是**班表上的預定**，
   不是「確定的實績」，跟員工頁「本月累計時數」同一種數字。
 - 分頁或日期欄位找不到時，回 `ok:true, minutes:0` 再附 `note`
-  （`month_sheet_not_found` / `day_column_not_found` / `roster_empty`）。
-  下個月的分頁還沒建立之類的情況不是錯誤，不該讓對面的日報掛掉。
-  日期本身不合（`2026-02-31`、`2026/12/06`、沒帶）才回 `ok:false, error:'bad_date'`。
+  （`month_sheet_not_found` / `month_sheet_empty` / `day_column_not_found` /
+  `roster_empty`）。下個月的分頁還沒建立之類的情況不是錯誤，
+  不該讓對面的日報掛掉。
+- 「問法不對」才回 `ok:false`，**不回 0** —— 回 0 的話對面的日報會寫成
+  「那天沒人上班」，沒人會發現：
+  - `bad_date` — 日期不存在或格式不對（`2026-02-31`、`2026/12/06`、沒帶）
+  - `date_out_of_range` — 超出「過去 92 天 ～ 未來 31 天」。
+    `monthSheet_` **不看年份**（只用「12月排班班表」這個名字找分頁），
+    所以去年的 12/6 會問到今年 12 月的分頁。同一個月名要 12 個月才會
+    繞回來，所以在那之前就切掉，範圍內問到的一定是那一年的分頁。
+  - `unauthorized` — 鑰匙不符，或 `DAILY_HOURS_API_KEY` 還沒設定
 
 ## LINE 催繳提醒
 

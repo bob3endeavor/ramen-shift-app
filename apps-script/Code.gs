@@ -50,7 +50,7 @@ const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
  * 変わらないので、毎回これで確認できるようにしておく）。
  * Code.gs を更新するときは、この値も一緒に上げること。
  */
-const CODE_VERSION = '2026-12-05 holiday-table';
+const CODE_VERSION = '2026-12-07 header-by-lookup';
 
 /* ============================================================
  * Script Properties
@@ -223,18 +223,78 @@ function monthSheet_(year, month) {
   return sheet;
 }
 
-/** 在第 1 列的日期標題找出某一天所在的欄，找不到回傳 -1 */
+/**
+ * 第 1 列（日期標題）をそのまま返す。同一次執行内では 1 回だけ読む。
+ * **日付欄の位置を決めるのはこの 1 行目だけ**（理由は monthDayColumnMap_）。
+ */
 const __headerCache = {};
-function dayColumn_(sheet, day) {
+function headerRow_(sheet) {
   const name = sheet.getName();
   if (!(name in __headerCache)) {
     __headerCache[name] = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
   }
-  const headerRow = __headerCache[name];
+  return __headerCache[name];
+}
+
+/** 第 1 列を書き換えたら快取を捨てる（捨て忘れると古い対応で読み書きする） */
+function invalidateHeader_(sheet) {
+  delete __headerCache[sheet.getName()];
+}
+
+/** 在第 1 列的日期標題找出某一天所在的欄，找不到回傳 -1 */
+function dayColumn_(sheet, day) {
+  const headerRow = headerRow_(sheet);
   for (let i = 0; i < headerRow.length; i++) {
     if (Number(headerRow[i]) === day) return i + 1;
   }
   return -1;
+}
+
+/**
+ * 第 1 列の日付標題から「日 → 欄」の対応を作る。戻り値は { cols, problems }。
+ *
+ * **位置（EMAIL_COL + 日）では決めないこと。** 分頁に欄を 1 本挿すだけで
+ * 全部ずれる。読み書き（dayColumn_ / locateDate_）はもともと 1 行目を見て
+ * いるので、見出しのラベルと色だけを位置で決め打ちすると、両者が食い違った
+ * ことに誰も気づけない —— 2026-12 に、手で足した「11/30」の欄のぶん右へ
+ * ずれていた分頁の 1 行目を位置で振り直し、全員の希望が 1 日ずれた欄として
+ * 読み書きされる事故が起きた。日付欄の位置はここだけが決める。
+ *
+ * 欠けた日・重複した日は**黙って直さない**（振り直すことが事故の原因だった）。
+ * 理由を problems に入れて返し、whichSpreadsheet() と觸發器のログが名指しで言う。
+ */
+function monthDayColumnMap_(headerRow, daysInMonth) {
+  const cols = {};
+  const duplicated = [];
+  for (let i = 0; i < headerRow.length; i++) {
+    const day = Number(headerRow[i]);
+    // 日付に読めない標題（跨月の鏡像欄「12/1」・空欄・日付オブジェクト）は欄にしない
+    if (!Number.isInteger(day) || day < 1 || day > daysInMonth) continue;
+    if (cols[day]) {
+      if (duplicated.indexOf(day) === -1) duplicated.push(day);
+      continue;                       // dayColumn_ と同じく一番左の欄を使う
+    }
+    cols[day] = i + 1;
+  }
+
+  const missing = [];
+  for (let day = 1; day <= daysInMonth; day++) if (!cols[day]) missing.push(day);
+
+  const problems = [];
+  if (missing.length) {
+    problems.push('第 1 列缺少日期 ' + missing.join('、')
+      + '（那幾天會找不到欄位，請把標題補回原本的欄）');
+  }
+  if (duplicated.length) {
+    problems.push('第 1 列有重複的日期 ' + duplicated.join('、')
+      + '（只會用最左邊那一欄，請清掉多出來的標題）');
+  }
+  return { cols: cols, problems: problems };
+}
+
+/** 分頁の 1 行目から「日 → 欄」を引く */
+function sheetDayColumnMap_(sheet, daysInMonth) {
+  return monthDayColumnMap_(headerRow_(sheet), daysInMonth);
 }
 
 /** 依日期字串 (YYYY-MM-DD) 找到對應分頁與欄位 */
@@ -584,48 +644,61 @@ function holidayTableStatus_() {
  * 「五・六が赤い（本当は六・日）」のように 1 日ずれて見える原因だった
  * （2025/12/1=月、2026/12/1=火）。ラベルと色は必ず同じ (year, month)
  * から出すこと。呼ぶのは refreshMonthHeader_ 経由で。
+ *
+ * **1 行目（日付）は絶対に書き換えない。** 以前はここで 1..月末を D 欄起点で
+ * 置き直していたが、それが日付欄の位置を勝手に動かしてデータと食い違わせる
+ * 事故になった（monthDayColumnMap_ の説明）。書く欄は dayCols に従う。
  */
-function refreshHeaderDowLabels_(sheet, year, month) {
+function refreshHeaderDowLabels_(sheet, year, month, dayCols) {
   const daysInMonth = new Date(year, month, 0).getDate();
-  const firstDataCol = EMAIL_COL + 1;
+  if (!dayCols) dayCols = sheetDayColumnMap_(sheet, daysInMonth).cols;
 
-  const dayNums = [];
-  const dowNames = [];
-  for (let day = 1; day <= daysInMonth; day++) {
-    dayNums.push(day);
-    dowNames.push(DOW_ZH_GS[new Date(year, month - 1, day).getDay()]);
+  // 連続した欄はまとめて 1 回で書く（普通の分頁は全部ひと続きになる）。
+  let run = null;
+  function flushRun() {
+    if (!run) return;
+    sheet.getRange(2, run.col, 1, run.names.length).setValues([run.names]);
+    run = null;
   }
-  // 1 行目の日付（1..31）は年に依らないが、以前の版が跨月の鏡像欄を
-  // 足したあとに月の長さが変わっていると残骸が混ざるので一緒に置き直す。
-  sheet.getRange(1, firstDataCol, 1, daysInMonth).setValues([dayNums]);
-  sheet.getRange(2, firstDataCol, 1, daysInMonth).setValues([dowNames]);
-
-  // 1 行目を書き換えたので dayColumn_ の快取を捨てる
-  delete __headerCache[sheet.getName()];
+  for (let day = 1; day <= daysInMonth; day++) {
+    const col = dayCols[day];
+    if (!col) continue;               // 1 行目に無い日は埋めない（報告に回す）
+    const name = DOW_ZH_GS[new Date(year, month - 1, day).getDay()];
+    if (run && col === run.col + run.names.length) { run.names.push(name); continue; }
+    flushRun();
+    run = { col: col, names: [name] };
+  }
+  flushRun();
 }
 
 /**
  * 見出し（1・2 行目）の星期ラベルと土日・祝日の色を、まとめて
  * 同じ (year, month) で揃える。既存の分頁に対して毎週呼ぶ入口。
+ * 1 行目の日付標題がおかしいときは**直さずに**理由を返す（呼び出し側が言う）。
  */
 function refreshMonthHeader_(sheet, year, month) {
-  refreshHeaderDowLabels_(sheet, year, month);
-  refreshHeaderWeekendHolidayColors_(sheet, year, month);
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const map = sheetDayColumnMap_(sheet, daysInMonth);
+  refreshHeaderDowLabels_(sheet, year, month, map.cols);
+  refreshHeaderWeekendHolidayColors_(sheet, year, month, map.cols);
+  return map.problems;
 }
 
 /** 見出し（1・2 行目）の土日・祝日の列を WEEKEND_HEADER_BG に、他を HEADER_BG に塗り直す */
-function refreshHeaderWeekendHolidayColors_(sheet, year, month) {
+function refreshHeaderWeekendHolidayColors_(sheet, year, month, dayCols) {
   const daysInMonth = new Date(year, month, 0).getDate();
-  const firstDataCol = EMAIL_COL + 1;
+  if (!dayCols) dayCols = sheetDayColumnMap_(sheet, daysInMonth).cols;
   const monthStart = new Date(year, month - 1, 1);
   const monthEnd = new Date(year, month, 1);
   const holidaySet = taiwanHolidaySet_(monthStart, monthEnd);
   const makeupSet = taiwanMakeupWorkdaySet_(monthStart, monthEnd);
 
-  for (let i = 0; i < daysInMonth; i++) {
-    const d = new Date(year, month - 1, i + 1);
+  for (let day = 1; day <= daysInMonth; day++) {
+    const col = dayCols[day];
+    if (!col) continue;               // 1 行目に無い日は塗らない（報告に回す）
+    const d = new Date(year, month - 1, day);
     const isRed = twHeaderIsRed_(d, holidaySet, makeupSet);
-    const range = sheet.getRange(1, firstDataCol + i, 2, 1);
+    const range = sheet.getRange(1, col, 2, 1);
     if (isRed) {
       range.setBackground(WEEKEND_HEADER_BG).setFontColor(WEEKEND_HEADER_FONT);
     } else {
@@ -649,13 +722,19 @@ const OLD_SATURDAY_BG_ = '#eaf1fb';
  */
 function clearOldWeekendBg_(sheet, year, month) {
   const daysInMonth = new Date(year, month, 0).getDate();
-  const firstDataCol = EMAIL_COL + 1;
   const roster = getRoster_(sheet);
   if (!roster.length) return 0;  // 0 を返す（undefined だと manualClearOldWeekendBg のログが「undefined 個」になる）
   const lastRow = STAFF_START_ROW + roster.length - 1;
   const numRows = lastRow - STAFF_START_ROW + 1;
 
-  const range = sheet.getRange(STAFF_START_ROW, firstDataCol, numRows, daysInMonth);
+  // 掃除する範囲も 1 行目から引く（D 欄起点と決め打ちすると、欄が 1 本
+  // 挿されている分頁では隣の欄まで巻き込む）。
+  const cols = sheetDayColumnMap_(sheet, daysInMonth).cols;
+  const firstDataCol = cols[1];
+  const lastDataCol = cols[daysInMonth];
+  if (!firstDataCol || !lastDataCol) return 0;
+
+  const range = sheet.getRange(STAFF_START_ROW, firstDataCol, numRows, lastDataCol - firstDataCol + 1);
   const bgs = range.getBackgrounds();
   let changed = 0;
   const next = bgs.map(function (row) {
@@ -741,6 +820,19 @@ function setupNewSpreadsheet() {
  * 診斷用：確認這支指令碼實際綁在哪一份試算表、有哪些分頁、名單幾個人。
  * 在編輯器選這個函式按執行，然後看「執行紀錄 (Execution log)」。
  */
+function monthHeaderProblems_() {
+  const out = [];
+  allMonthSheets_().forEach(function (sheet) {
+    const ym = parseMonthSheetName_(sheet.getName());
+    if (!ym) return;
+    const daysInMonth = new Date(ym.year, ym.month, 0).getDate();
+    sheetDayColumnMap_(sheet, daysInMonth).problems.forEach(function (p) {
+      out.push(sheet.getName() + '：' + p);
+    });
+  });
+  return out;
+}
+
 function whichSpreadsheet() {
   const ss = ss_();
   const lines = [
@@ -757,6 +849,13 @@ function whichSpreadsheet() {
   lines.push('排班分頁　：' + (monthSheets.length
     ? monthSheets.map(function (s) { return s.getName(); }).join('、')
     : '（一個都沒有！請先執行 setupNewSpreadsheet）'));
+
+  // 日付欄の位置は 1 行目で決まる（monthDayColumnMap_）。ここが壊れていると
+  // **読み書きが別の日の欄に行く**ので、黙って直さずに必ず名指しで言う。
+  const headerProblems = monthHeaderProblems_();
+  lines.push('標題列　　：' + (headerProblems.length
+    ? '（有問題！）\n　　　　　　‧ ' + headerProblems.join('\n　　　　　　‧ ')
+    : '每個分頁的日期都剛好出現一次'));
 
   lines.push('自動補分頁　：' + (monthSheetTriggerInstalled_()
     ? '已設定（每週一）'
@@ -833,6 +932,7 @@ function ensureUpcomingMonthSheets() {
   const now = new Date();
   const created = [];
   const months = [];
+  const problems = [];   // 1 行目の日付標題の異常（黙って直さず、ここで言う）
 
   [0, 1].forEach(function (offset) {
     const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
@@ -849,10 +949,15 @@ function ensureUpcomingMonthSheets() {
       // 行範囲なので、觸發器で毎週自動実行するのは危険。一度だけ手動で
       // 実行する（Apps Script エディタの関数選択で manualClearOldWeekendBg
       // を選ぶ。clearOldWeekendBg_ 自体は引数が要るので直接は選べない）。
-      // 星期ラベルも一緒に塗り直す（年の無い分頁名を使い回していると
-      // ラベルだけ去年のまま残り、色と 1 日ずれる）
+      // 星期ラベル（2 行目）も一緒に書き直す（年の無い分頁名を使い回して
+      // いるとラベルだけ去年のまま残る）。1 行目の日付は触らない——
+      // 触ると日付欄の位置が動いてデータと食い違う（monthDayColumnMap_）。
       const sheet = monthSheet_(year, month);
-      if (sheet) refreshMonthHeader_(sheet, year, month);
+      if (sheet) {
+        refreshMonthHeader_(sheet, year, month).forEach(function (p) {
+          problems.push(sheet.getName() + '：' + p);
+        });
+      }
     }
     months.push({ year: year, month: month });
   });
@@ -864,6 +969,7 @@ function ensureUpcomingMonthSheets() {
     ? '已建立分頁：' + created.join('、')
     : '分頁都已存在，未變更。'];
   if (overflow.length) lines.push('跨月的欄位：' + overflow.join(' / '));
+  if (problems.length) lines.push('標題列有問題！' + problems.join(' / '));
 
   const msg = lines.join('\n');
   Logger.log(msg);
@@ -948,7 +1054,17 @@ function ensureMonthSheetOverflow_(sheet, year, month) {
 
   // 月末の翌日から日曜まで（月末が土曜なら 1 日、月曜なら 6 日）
   const overflowDays = 7 - lastDow;
-  const firstCol = EMAIL_COL + daysInMonth + 1;
+
+  // 鏡像欄は「最後の日の欄のすぐ右」。EMAIL_COL + daysInMonth + 1 と決め打ち
+  // すると、欄が 1 本挿されている分頁では**最後の日のデータの上に**数式を
+  // 書いてしまう。1 行目がおかしい分頁には足さない（直すのは人の仕事）。
+  const dayMap = sheetDayColumnMap_(sheet, daysInMonth);
+  if (dayMap.problems.length) {
+    Logger.log('跨月的欄位：' + sheet.getName() + ' の 1 行目がおかしいので足さない（'
+      + dayMap.problems.join(' / ') + '）');
+    return [];
+  }
+  const firstCol = dayMap.cols[daysInMonth] + 1;
   const nextName = String(next.getName()).replace(/'/g, "''");
 
   const ovStart = new Date(year, month, 1);
@@ -1161,6 +1277,7 @@ function createMonthSheet_(ss, year, month) {
   sheet.getRange(1, firstDataCol, 1, daysInMonth).setValues([dayNums]);
   sheet.getRange(2, firstDataCol, 1, daysInMonth).setValues([dayNames]);
   sheet.getRange(2, ROLE_COL).setValue(year + ' 年 ' + month + ' 月');
+  invalidateHeader_(sheet);   // 1 行目を書いたので、下の refreshMonthHeader_ は読み直す
 
   // --- 第 3 列起：員工名單（沿用現有分頁，含 C 欄 Email）---
   const staff = rosterForNewSheet_();
@@ -4633,6 +4750,17 @@ function selfTest() {
   // 設定の自由入力：先頭が = は数式になってしまうので受けない
   eq('先頭が = の姓名は受けない', autoShiftFreeText_('=1+1', 100), null);
   eq('普通の姓名はそのまま', autoShiftFreeText_(' 王大明 ', 100), '王大明');
+
+  // --- 日付欄の位置は 1 行目から引く（位置で決め打ちしない。2026-12 の事故）
+  const shifted = ['職稱', '姓名', 'Email', '11/30', 1, 2, 3];
+  eq('ずれた版面でも 1 日の欄を見つける', monthDayColumnMap_(shifted, 3).cols[1], 5);
+  eq('ずれていても異常ではない', monthDayColumnMap_(shifted, 3).problems.length, 0);
+  eq('重複した日付は報告する',
+    monthDayColumnMap_(['職稱', '姓名', 'Email', 1, 2, 3, 3], 3).problems.length, 1);
+  eq('欠けた日付は報告する',
+    monthDayColumnMap_(['職稱', '姓名', 'Email', 1, '', 3], 3).problems.length, 1);
+  eq('跨月の鏡像欄（12/1）は日付欄にしない',
+    Object.keys(monthDayColumnMap_(['職稱', '姓名', 'Email', 1, 2, 3, '12/1'], 3).cols).length, 3);
 
   const msg = fails.length
     ? '✗ ' + fails.length + ' / ' + checked + ' 項失敗\n' + fails.join('\n')

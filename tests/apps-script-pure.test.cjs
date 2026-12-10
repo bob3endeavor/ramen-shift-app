@@ -57,6 +57,8 @@ function loadGas() {
     // 見出しの土日・祝日の色（データ行には付けない）まわり
     'taiwanHolidayRead_', 'holidayTableStatus_', 'refreshHeaderWeekendHolidayColors_',
     'refreshMonthHeader_', 'clearOldWeekendBg_', 'HEADER_BG',
+    // 日付欄の位置は 1 行目から引く（位置で決め打ちしない）
+    'monthDayColumnMap_', 'refreshHeaderDowLabels_',
     'TW_HOLIDAYS_BY_YEAR', 'TW_MAKEUP_WORKDAYS_BY_YEAR', 'WEEKEND_HEADER_BG', 'WEEKEND_HEADER_FONT',
     'OLD_SUNDAY_BG_', 'OLD_SATURDAY_BG_',
     // 外部検証のブレーカー（UrlFetch の枠を外から削られないようにする）
@@ -201,19 +203,34 @@ test('初期の必要人數（金・土は閉店22:00、土日は人数が多い
  * 成功に見える）をここで固定しておく。
  * ========================================================== */
 
-/** 見出しに塗られた色と、書き直された値を覚える分頁のふり */
-function fakeHeaderSheet(name) {
+/** 標準の 1 行目：A=職稱 B=姓名 C=Email、D 欄から 1..daysInMonth */
+function canonicalHeaderRow(daysInMonth) {
+  const row = ['職稱', '姓名', 'Email'];
+  for (let d = 1; d <= daysInMonth; d++) row.push(d);
+  return row;
+}
+
+/**
+ * 見出しに塗られた色と、書き直された値を覚える分頁のふり。
+ * headerRow を渡すと 1 行目を差し替えられる（＝ずれた版面も試せる）。
+ * painted は**実際に塗った欄だけ**を数えたいので、getRange では作らない。
+ */
+function fakeHeaderSheet(name, headerRow) {
   const painted = {};                       // 欄番号 -> { bg, font }
   const wrote = {};                         // 行番号 -> { [欄番号]: 値 }
+  const header = headerRow || canonicalHeaderRow(31);
   return {
     painted: painted,
     wrote: wrote,
+    header: header,
     getName: () => name,
+    getLastColumn: () => header.length,
     getRange(row, col, numRows, numCols) {
-      const cell = painted[col] || (painted[col] = {});
+      function cell() { return painted[col] || (painted[col] = {}); }
       const api = {
-        setBackground(bg) { cell.bg = bg; return api; },
-        setFontColor(fc) { cell.font = fc; return api; },
+        getValues: () => [header.slice(col - 1, col - 1 + (numCols || 1))],
+        setBackground(bg) { cell().bg = bg; return api; },
+        setFontColor(fc) { cell().font = fc; return api; },
         setNumberFormat() { return api; },
         setValues(values) {
           const line = wrote[row] || (wrote[row] = {});
@@ -342,7 +359,9 @@ test('旧版が週末に塗った色だけを消す（手で塗った色は触�
   const sheet = {
     getName: () => '12月排班班表（test-clear-old）',
     getLastRow: () => 2 + roster.length,
+    getLastColumn: () => 3 + daysInMonth,
     getRange(row, col) {
+      if (row === 1) return { getValues: () => [canonicalHeaderRow(daysInMonth)] };
       if (col === 1) return { getValues: () => roster };
       return {
         getBackgrounds: () => bgs.map((r) => r.slice()),
@@ -362,6 +381,90 @@ test('旧版が週末に塗った色だけを消す（手で塗った色は触�
     getRange() { throw new Error('名簿が空なら色は読まないはず'); },
   };
   eqDeep('名簿が空なら undefined ではなく 0', g.clearOldWeekendBg_(empty, 2026, 12), 0);
+});
+
+/* ============================================================
+ * 日付欄の位置は「1 行目の見出し」だけが決める
+ * ------------------------------------------------------------
+ * 2026-12 の事故の再発防止。分頁に欄を 1 本挿すと「D 欄＝1 日」は崩れるが、
+ * 読み書き（dayColumn_）は 1 行目を見るので壊れない。見出しのラベルと色だけ
+ * が位置で決め打ちされていたため、1 行目を位置で振り直した結果、見出しと
+ * データが 1 日ずれて、全員の希望が別の日の欄として読み書きされた。
+ * ========================================================== */
+
+test('標準の版面は D 欄から 1 日', () => {
+  const map = g.monthDayColumnMap_(canonicalHeaderRow(31), 31);
+  eqDeep('1 日は D 欄（4）', map.cols[1], 4);
+  eqDeep('31 日は AH 欄（34）', map.cols[31], 34);
+  eqDeep('異常なし', map.problems, []);
+});
+
+test('ずれた版面でも、日付欄は 1 行目から引く', () => {
+  // D 欄に手で足した「11/30」があり、1 日は E 欄から始まる版面（本番で起きた形）
+  const header = ['職稱', '姓名', 'Email', '11/30'].concat(canonicalHeaderRow(31).slice(3));
+  const map = g.monthDayColumnMap_(header, 31);
+  eqDeep('1 日は E 欄（5）', map.cols[1], 5);
+  eqDeep('31 日は AI 欄（35）', map.cols[31], 35);
+  eqDeep('ずれていること自体は異常ではない', map.problems, []);
+});
+
+test('日付の重複・欠けは黙って直さずに報告する', () => {
+  const dup = canonicalHeaderRow(31).concat([31]);   // 末尾に 31 の複製（事故の残骸）
+  const r1 = g.monthDayColumnMap_(dup, 31);
+  eqDeep('重複しても一番左の欄を使う', r1.cols[31], 34);
+  eqDeep('重複を 1 件報告する', r1.problems.length, 1);
+  eqDeep('どの日かを言う', r1.problems[0].indexOf('31') >= 0, true);
+
+  const missing = canonicalHeaderRow(31);
+  missing[3 + 7 - 1] = '';                           // 7 日の見出しが消えている
+  const r2 = g.monthDayColumnMap_(missing, 31);
+  eqDeep('欠けた日は勝手に埋めない', r2.cols[7], undefined);
+  eqDeep('欠けを報告する', r2.problems.length, 1);
+  eqDeep('どの日かを言う', r2.problems[0].indexOf('7') >= 0, true);
+});
+
+test('日付に読めない見出しは日付欄にしない（跨月の鏡像・日付オブジェクト）', () => {
+  const header = canonicalHeaderRow(30).concat(['12/1', '12/2', new Date(2026, 11, 3)]);
+  const map = g.monthDayColumnMap_(header, 30);
+  eqDeep('30 日ぶんだけ', Object.keys(map.cols).length, 30);
+  eqDeep('1 日は D 欄のまま', map.cols[1], 4);
+  eqDeep('異常なし', map.problems, []);
+});
+
+test('見出しの更新は 1 行目を書き換えない（2026-12 の事故の再発防止）', () => {
+  const header = ['職稱', '姓名', 'Email', '11/30'].concat(canonicalHeaderRow(31).slice(3));
+  const sheet = fakeHeaderSheet('12月排班班表（test-shifted）', header);
+
+  const problems = g.refreshMonthHeader_(sheet, 2026, 12);
+
+  eqDeep('異常なし', problems, []);
+  eqDeep('1 行目は 1 回も書かない', sheet.wrote[1], undefined);
+  eqDeep('12/1（火）の星期は E 欄', sheet.wrote[2][5], '二');
+  eqDeep('12/7（月）の星期は K 欄', sheet.wrote[2][11], '一');
+  eqDeep('12/31（木）の星期は AI 欄', sheet.wrote[2][35], '四');
+  eqDeep('手で足した 11/30 の欄は書き換えない', sheet.wrote[2][4], undefined);
+  eqDeep('12/5（土）は I 欄が赤', sheet.painted[9].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/6（日）は J 欄が赤', sheet.painted[10].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('12/25（祝日）は AC 欄が赤', sheet.painted[29].bg, g.WEEKEND_HEADER_BG);
+  eqDeep('11/30 の欄は塗らない', sheet.painted[4], undefined);
+});
+
+test('星期ラベルは毎回その年で書き直す（年を越した分頁の使い回し）', () => {
+  // 分頁名に年が無いので、去年作った分頁がそのまま今年の同じ月として使われる。
+  // 2025/12/1=月、2026/12/1=火。ラベルと色は必ず同じ (year, month) から出す。
+  const sheet = fakeHeaderSheet('12月排班班表（test-dow-year）');
+  g.refreshMonthHeader_(sheet, 2026, 12);
+  eqDeep('2026/12/1 は火曜', sheet.wrote[2][4], '二');
+  eqDeep('2026/12/31 は木曜', sheet.wrote[2][34], '四');
+});
+
+test('標題列の異常は refreshMonthHeader_ が返す（呼び出し側が名指しで言う）', () => {
+  const sheet = fakeHeaderSheet('12月排班班表（test-problem）',
+    canonicalHeaderRow(31).concat([31]));
+  const problems = g.refreshMonthHeader_(sheet, 2026, 12);
+  eqDeep('報告は 1 件', problems.length, 1);
+  eqDeep('重複した 31 を言う', problems[0].indexOf('31') >= 0, true);
+  eqDeep('それでも星期は書く', sheet.wrote[2][4], '二');
 });
 
 /* ============================================================
